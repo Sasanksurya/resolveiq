@@ -1,0 +1,184 @@
+"""ml-service HTTP API: classify complaint text and embed text for de-duplication.
+
+POST /classify  -> CFPB product, RBI category and a confidence from predict_proba
+POST /embed     -> MiniLM sentence vectors (normalised, so dot product = cosine)
+GET  /health
+
+The classifier is the registered MLflow model (TF-IDF + logistic regression from
+Stage 3), loaded once at startup. MiniLM is loaded on the first /embed call, so
+torch only costs memory when something needs vectors.
+
+Run locally:  uv run uvicorn ml_service.api:app --port 8002
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from typing import Protocol
+
+from fastapi import FastAPI, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from ml_service.labels import rbi_category
+
+log = logging.getLogger(__name__)
+
+DEFAULT_MODEL_URI = "models:/resolveiq-complaint-classifier/latest"
+MAX_TEXT_CHARS = 20_000
+MAX_EMBED_BATCH = 64
+TOP_K = 3
+
+
+# ---------- the two models behind the API ----------
+
+
+class ProbaModel(Protocol):
+    classes_: Sequence[str]
+
+    def predict_proba(self, texts: list[str]): ...
+
+
+class Embedder(Protocol):
+    model_name: str
+
+    def encode(self, texts: Sequence[str]): ...
+
+
+@dataclass
+class LoadedClassifier:
+    model: ProbaModel
+    uri: str
+    version: str | None = None
+
+
+def load_classifier(uri: str | None = None) -> LoadedClassifier:
+    """Load the registered pyfunc and unwrap the sklearn pipeline (pyfunc has no predict_proba)."""
+    import mlflow
+    import mlflow.pyfunc
+
+    from ml_service.tracking import TRACKING_URI
+
+    uri = uri or os.environ.get("CLASSIFIER_MODEL_URI") or DEFAULT_MODEL_URI
+    mlflow.set_tracking_uri(TRACKING_URI)
+    pyfunc = mlflow.pyfunc.load_model(uri)
+    wrapper = pyfunc.unwrap_python_model()
+    if getattr(wrapper, "kind", None) != "tfidf_logreg":
+        raise RuntimeError(f"{uri} is not the TF-IDF model; /classify needs predict_proba on raw text")
+    version = getattr(pyfunc.metadata, "model_version", None) or _registry_version(uri)
+    log.info("Loaded classifier %s (version %s)", uri, version)
+    return LoadedClassifier(model=wrapper.model, uri=uri, version=str(version) if version else None)
+
+
+def _registry_version(uri: str) -> str | None:
+    import mlflow
+
+    name, _, ref = uri.removeprefix("models:/").partition("/")
+    if not name or ref != "latest":
+        return ref or None
+    versions = mlflow.MlflowClient().search_model_versions(f"name='{name}'")
+    return max((v.version for v in versions), key=int, default=None)
+
+
+class LazyEmbedder:
+    """MiniLM, loaded on first use (thread-safe: FastAPI runs sync endpoints in a pool)."""
+
+    def __init__(self) -> None:
+        from ml_service.models import EMBED_MODEL
+
+        self.model_name = EMBED_MODEL
+        self._encoder = None
+        self._lock = threading.Lock()
+
+    def encode(self, texts: Sequence[str]):
+        with self._lock:
+            if self._encoder is None:
+                from ml_service.models import Encoder
+
+                self._encoder = Encoder(self.model_name)
+        return self._encoder.encode(list(texts))  # no cache name: nothing is written to disk
+
+
+# ---------- request / response models ----------
+
+
+class ClassifyRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
+
+
+class ProductScore(BaseModel):
+    product: str
+    rbi_category: str
+    probability: float
+
+
+class ClassifyResponse(BaseModel):
+    product: str
+    rbi_category: str
+    confidence: float
+    top: list[ProductScore]
+    model_uri: str
+    model_version: str | None
+
+
+class EmbedRequest(BaseModel):
+    texts: list[str] = Field(min_length=1, max_length=MAX_EMBED_BATCH)
+
+
+class EmbedResponse(BaseModel):
+    model: str
+    dim: int
+    vectors: list[list[float]]
+
+
+class Health(BaseModel):
+    status: str
+    classifier: str
+    model_version: str | None
+
+
+# ---------- app ----------
+
+
+def create_app(classifier: LoadedClassifier | None = None, embedder: Embedder | None = None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.classifier = classifier or load_classifier()
+        app.state.embedder = embedder or LazyEmbedder()
+        yield
+
+    app = FastAPI(title="ResolveIQ ml-service", version="0.1.0", lifespan=lifespan,
+                  description="Complaint classifier and text embeddings. No customer data is stored.")
+
+    @app.get("/health", response_model=Health)
+    def health(request: Request) -> Health:
+        clf: LoadedClassifier = request.app.state.classifier
+        return Health(status="ok", classifier=clf.uri, model_version=clf.version)
+
+    @app.post("/classify", response_model=ClassifyResponse)
+    def classify(body: ClassifyRequest, request: Request) -> ClassifyResponse:
+        clf: LoadedClassifier = request.app.state.classifier
+        if not body.text.strip():
+            raise HTTPException(status_code=422, detail="text is blank")
+        probs = clf.model.predict_proba([body.text])[0]
+        ranked = sorted(zip(clf.model.classes_, probs), key=lambda pair: pair[1], reverse=True)
+        top = [ProductScore(product=str(p), rbi_category=rbi_category(str(p)), probability=round(float(s), 4))
+               for p, s in ranked[:TOP_K]]
+        return ClassifyResponse(product=top[0].product, rbi_category=top[0].rbi_category,
+                                confidence=top[0].probability, top=top,
+                                model_uri=clf.uri, model_version=clf.version)
+
+    @app.post("/embed", response_model=EmbedResponse)
+    def embed(body: EmbedRequest, request: Request) -> EmbedResponse:
+        emb: Embedder = request.app.state.embedder
+        vectors = [[float(x) for x in row] for row in emb.encode(body.texts)]
+        return EmbedResponse(model=emb.model_name, dim=len(vectors[0]), vectors=vectors)
+
+    return app
+
+
+app = create_app()
