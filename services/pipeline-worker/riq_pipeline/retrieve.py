@@ -27,6 +27,7 @@ from typing import Protocol
 
 import numpy as np
 import psycopg
+from psycopg.rows import tuple_row
 import yaml
 from pydantic import BaseModel, Field
 from rank_bm25 import BM25Okapi
@@ -122,7 +123,7 @@ class ChunkStore(Protocol):
 
 
 class PgChunkStore:
-    """riq.rbi_chunks in Postgres (built by index_rbi)."""
+    """riq.rbi_chunks in Postgres (built by index_rbi). Works with any connection row factory."""
 
     def __init__(self, conn: psycopg.Connection) -> None:
         from pgvector.psycopg import register_vector
@@ -131,14 +132,14 @@ class PgChunkStore:
         self.conn = conn
 
     def clauses(self, rules: Sequence[Rule]) -> list[Clause]:
-        rows = self.conn.execute(
+        rows = self.conn.cursor(row_factory=tuple_row).execute(
             "SELECT id, rule, doc_title, para, url, text, verbatim FROM riq.rbi_chunks "
             "WHERE rule = ANY(%s) ORDER BY id", (list(rules),)).fetchall()
         return [Clause(id=r[0], rule=r[1], doc_title=r[2], para=r[3], url=r[4], text=r[5], verbatim=r[6])
                 for r in rows]
 
     def nearest(self, vector: Sequence[float], rules: Sequence[Rule], limit: int) -> list[str]:
-        rows = self.conn.execute(
+        rows = self.conn.cursor(row_factory=tuple_row).execute(
             "SELECT id FROM riq.rbi_chunks WHERE rule = ANY(%s) ORDER BY embedding <=> %s LIMIT %s",
             (list(rules), np.asarray(vector, dtype=np.float32), limit)).fetchall()
         return [r[0] for r in rows]

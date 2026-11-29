@@ -98,6 +98,11 @@ def _citations(citations: list[str], allowed_ids: list[str]) -> list[str]:
     return [f"citation '{c}' was not retrieved" for c in citations if c not in allowed_ids]
 
 
+def pii_errors(text: str) -> list[str]:
+    """Placeholder and personal-data checks only (for replies with no computed facts)."""
+    return _pii(text)
+
+
 def _pii(text: str) -> list[str]:
     errors = [f"placeholder {p} must not appear in a reply" for p in sorted(set(PLACEHOLDER_RE.findall(text)))]
     found = redact(text).counts
