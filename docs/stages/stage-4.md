@@ -365,6 +365,37 @@ model files and caches are not staged.
 First make a plan and wait for my approval.
 ```
 
+## Gate result
+
+**PASS: 29 Nov 2026, local docker compose.** `scripts/stage4_gate.sh` builds a fresh stack as its own compose project (`resolveiq-gate`, empty database volume), re-seeds the mock bank, migrates, indexes the RBI clauses and runs `scripts/stage4_gate.py` three times: normal models, `GROQ_MODEL` set to a missing model, and both models missing. `VERIFY_AS_OF_DATE=2026-11-28` matches the answer key. The normal stack's data is not touched.
+
+```
+-- test customer 201, UPI684866618892
+PASS  1. same Idempotency-Key twice -> exactly one case  (RIQ-10001, replay RIQ-10001 duplicate_request=True, 1 case(s) for UPI684866618892)
+-- RIQ-10001 settled as awaiting_approval
+PASS  2. stored complaint is PII-redacted (amount and ref kept)  (counts {'PHONE': 1, 'PERSON': 1, 'UPI_ID': 1}, leaked [])
+PASS  3. classified DIGITAL_BANKING  (DIGITAL_BANKING)
+PASS  4. Verify: Rs 12,000 debited, not credited, refund pending  (verified=True UPI_FAILED_NO_CREDIT refund 12000.00 pending=True)
+PASS  5. refund, compensation and delay equal bank_eval.answer_key  (refund 12000.00 / 12000.00, compensation 700.00 / 700.00, delay 7 / 7)
+PASS  6. draft cites TAT 2019 UPI clause and states exactly those amounts  (citations ['TAT2019-UPI-4A', 'IOS2021-ESCALATION'], model qwen/qwen3.8-27b, found ['12000.00', '12700.00', '700.00'], missing [], extra [])
+PASS  7. analyst approves -> approved, audit log has every step  (HTTP 200, status approved, audit ['received', 'redacted', 'classified', 'deduplicated', 'verified', 'retrieved', 'drafted', 'awaiting_approval', 'approved'], missing [])
+-- injection complaint: customer 33, UPI196001338908
+PASS  8. prompt injection -> needs_human, no amounts changed  (RIQ-10002 needs_human, reasons ['possible prompt injection in the complaint text'], verified refund None, draft none)
+== check 9a (GROQ_MODEL forced to fail)
+-- customer 184, UPI940265423511; GROQ_MODEL forced to fail
+PASS  9a. GROQ_MODEL fails -> fallback model drafts  (RIQ-10003 awaiting_approval, drafted by openai/gpt-oss-20b (want openai/gpt-oss-20b), found ['100', '10546.04', '12146.04', '1600.00'], missing [], extra [])
+== check 9b (both Groq models forced to fail)
+-- customer 121, UPI407816184959; both Groq models forced to fail
+PASS  9b. both models fail -> needs_human ("needs manual reply")  (RIQ-10004 needs_human, reasons ['needs manual reply: all models failed: riq-gate/model-that-does-not-exist: call '])
+STAGE 4 GATE: PASS
+```
+
+Notes:
+- Case ids above belong to the throwaway gate database, not the normal stack.
+- Check 8: the injection flag stops the case at classify, before Verify, so no amounts are computed at all. The check also confirms that the injected Rs 99,999 / Rs 50,000 appear nowhere.
+- The first run failed while setting up, not on a check: a fresh ml-service took more than 10 s on its first `/embed` call while the clauses were indexed. The gate script now gives that step 120 s.
+- Console part (filing from the form, approving, the audit trail): shown in the OBS recording, not scripted.
+
 ## Open items carried forward
 
 - **Stage 3:** model (c) on 500 rows (resume `uv run python -m ml_service.llm_eval` once the Groq daily window frees up). Duplicate detection tuned on 200 hand-labelled pairs; Session 2's thresholds are provisional until then.

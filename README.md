@@ -79,7 +79,7 @@ Test set: 11,146 complaints. The weakest class is "Debt or credit management" (2
 cd services/ml-service && uv run python -m ml_service.llm_eval
 ```
 
-## Complaint pipeline and gateway API (Stage 4, in progress)
+## Complaint pipeline and gateway API (Stage 4)
 
 `services/gateway-api` takes complaints from a bank's system and runs the LangGraph pipeline in `services/pipeline-worker` (`riq_pipeline`): redact → classify → de-duplicate → verify with the mock bank → retrieve the RBI clause → draft → wait for an analyst. Money, compensation and dates are computed in Python; the LLM only writes the words, and guardrails check every number. Only redacted text is ever stored.
 
@@ -140,6 +140,26 @@ cd frontend && npm run dev
 
 Then open <http://127.0.0.1:5173> (gateway on :8000 must be running). After a gateway API change, regenerate the types with `npm run api:types`. After `npm run build`, `npm run check:bundle` fails if any secret from `.env` is in `dist/`.
 
+## Stage 4 gate check
+
+`scripts/stage4_gate.sh` proves the MVP end to end on a fresh, throwaway copy of the stack (compose project `resolveiq-gate`, with its own database volume, so your normal stack's cases are safe). It seeds the mock bank, files the test UPI complaint through the API, and prints PASS/FAIL for idempotency, PII redaction, category, Verify, refund and compensation against the answer key, the draft's citation and amounts, approval and the audit trail, prompt injection, and the Groq fallback chain (by forcing each model to fail).
+
+```bash
+docker compose down
+```
+
+```bash
+scripts/stage4_gate.sh
+```
+
+```bash
+scripts/stage4_gate.sh down && docker compose up -d
+```
+
+The first command stops the normal stack without `-v`, so its data stays. The last one deletes the gate stack and brings the normal one back.
+
 ## Status
+
+Stage 4 (agent, Verify and analyst console MVP) passed its gate locally on 29 Nov 2026: see "Gate result" in `docs/stages/stage-4.md`. Deployment and the LinkedIn post are follow-ups.
 
 Stage 3 (classifier) is done for models (a) and (b); model (c), Groq zero-shot, resumes on its 500-row sample when the free-tier daily quota frees up. Duplicate-detection tuning (200 labelled pairs) is still open.
