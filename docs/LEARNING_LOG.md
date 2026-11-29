@@ -171,3 +171,11 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 
 ### `services/mock-bank/tests/test_planted.py`
 - **What:** Checks the compensation maths at the edges (reversed on the deadline day = Rs 0, one day late = Rs 100, across February and year end). Checks that every mistake type appears 30 to 50 times and that each answer-key row matches its transaction. Checks the test customer's Rs 12,000 refund + Rs 700 compensation, that planting is deterministic, and that the counts per category in the database match Python. Checks that the API connection can't see `answer_key`.
+
+### `services/mock-bank/tests/test_api_role.py` (and the read-only API role)
+- **What:** `seed.py` now creates a Postgres login role `mock_bank_api` (name and password from `MOCK_BANK_DB_USER` / `MOCK_BANK_DB_PASSWORD`) and grants it `USAGE` + `SELECT` on the `bank` schema only. The API, both locally and in Docker, logs in as that role. The tests prove the role gets `InsufficientPrivilege` when it reads `bank_eval.answer_key`, holds no grants on that schema, can't write even after switching off read-only sessions, and has no special powers (superuser, createrole and so on).
+- **Why:** Before this, the answer key was hidden only by `search_path`. The API used the admin user, which could still read `bank_eval.answer_key` by its full name. Now Postgres itself refuses.
+- **Key concepts:**
+  - *Least privilege:* give each component only the access it needs. The API reads bank data, so it gets SELECT on `bank` and nothing else.
+  - *Grants live on objects:* `DROP SCHEMA … CASCADE` deletes the grants too, so `load()` re-grants on every seed, inside the same transaction.
+  - *Admin vs app credentials:* seeding needs admin rights, so it runs on the host. The API container only receives the read-only role's credentials.
