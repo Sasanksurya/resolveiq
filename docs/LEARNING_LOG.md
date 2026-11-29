@@ -179,3 +179,19 @@ A plain-English note for every new file: what it does, why it exists, and the ke
   - *Least privilege:* give each component only the access it needs. The API reads bank data, so it gets SELECT on `bank` and nothing else.
   - *Grants live on objects:* `DROP SCHEMA … CASCADE` deletes the grants too, so `load()` re-grants on every seed, inside the same transaction.
   - *Admin vs app credentials:* seeding needs admin rights, so it runs on the host. The API container only receives the read-only role's credentials.
+
+### `data/rbi/sources.md`
+- **What:** Lists the three RBI documents ResolveIQ cites: the Integrated Ombudsman Scheme 2021, the Sept 2019 circular on TAT and compensation for failed transactions, and the July 2017 circular on customer liability for unauthorised electronic transactions. Each entry has its reference number, official rbi.org.in links, local file name and what we use it for. The PDFs themselves go in `data/raw/rbi/`, which is git-ignored.
+- **Why:** Every rule the system applies (T+1 / T+5 deadlines, Rs 100 per day, zero liability within 3 working days) should be traceable to an official source. An interviewer or a bank's compliance team will ask where a number came from.
+- **Key concepts:**
+  - *Primary sources:* cite the regulator's own circular (reference number and date), not a blog summary.
+  - *Raw data stays out of git:* the PDFs are large and re-downloadable, so the repo keeps only the list and the checksums.
+  - *rbidocs blocks scripts:* the PDF host shows a CAPTCHA to automated downloads, so the PDFs are saved by hand from a browser.
+
+### `config/category_map.yaml`
+- **What:** Maps each CFPB product (and, where needed, each issue) to an RBI-style complaint category such as `DIGITAL_BANKING`, `LOANS_AND_ADVANCES`, `CREDIT_INFORMATION` or `FAIR_PRACTICES_CODE`. Each entry also names the RBI rule that governs the remedy (`TAT_2019`, `LIABILITY_2017`, `IOS_2021`) and, where one fits, the closest planted mock-bank mistake type. Every mapping has a one-line comment explaining it.
+- **Why:** The training data is US complaints, but ResolveIQ files complaints the way an Indian bank reports them. The map lets us reuse 100,000 CFPB complaints with Indian labels.
+- **Key concepts:**
+  - *Lookup order:* product-specific issue, then an issue that means the same for every product (e.g. credit-report errors), then the product's default.
+  - *Honest gaps:* products with no Indian equivalent (US debt-settlement firms, income share agreements) are `null` with a reason, not forced into a wrong bucket. They are 114 of 100,000 complaints.
+  - *Class imbalance:* 76% of the mapped complaints land in `CREDIT_INFORMATION`, which Stage 3's classifiers will need to handle (stratified splits, class weights or downsampling).

@@ -1,0 +1,183 @@
+# CFPB product/issue -> RBI complaint category.
+#
+# The CFPB data is US complaints; ResolveIQ files complaints the way an Indian
+# bank would report them to RBI. This map lets us reuse the CFPB data for
+# training and evaluation with RBI-style labels.
+#
+# Lookup order for a (product, issue) pair:
+#   1. products.<product>.issues.<issue>
+#   2. any_product_issues.<issue>      (issues that mean the same in every product)
+#   3. products.<product>.default
+# A value of null means "no RBI equivalent"; the reason is in `unmapped_reason`.
+#
+# Category names follow the complaint groups RBI uses when it reports
+# ombudsman complaints (cards, digital banking, loans, deposits, charges,
+# Fair Practices Code, remittances, credit information). The Integrated
+# Ombudsman Scheme 2021 itself has one ground, "deficiency in service".
+# `rule` names the RBI source that sets the remedy (see data/rbi/sources.md):
+#   IOS_2021        Integrated Ombudsman Scheme 2021 (escalation route)
+#   TAT_2019        Sept 2019 circular: failed-transaction reversal + Rs 100/day
+#   LIABILITY_2017  July 2017 circular: customer liability for unauthorised txns
+# `mock_bank` is the closest planted mistake type in services/mock-bank/plant.py.
+
+version: 1
+
+categories:
+  ATM_DEBIT_CARD: ATM and debit card problems
+  CREDIT_CARD: Credit card billing, fees, disputes, account opening and closing
+  DIGITAL_BANKING: UPI, mobile and internet banking, wallets and prepaid instruments
+  LOANS_AND_ADVANCES: Retail loans (home, vehicle, education, personal) and their servicing
+  DEPOSIT_ACCOUNTS: Savings and current account opening, operation and closure
+  CHARGES: Charges levied without notice, excessive or not leviable
+  FAIR_PRACTICES_CODE: Lender conduct, recovery agents, disclosure (KFS), mis-selling
+  UNAUTHORISED_TXN: Fraudulent or unauthorised electronic debits
+  REMITTANCES: Remittances, drafts, cheques, money orders, cross-border transfers
+  CREDIT_INFORMATION: Errors and disputes in credit reports (credit information companies)
+
+# Issues that mean the same thing whatever the product.
+any_product_issues:
+  # Credit-report issues show up under loan and card products too; in India
+  # these are credit information disputes (CICs, plus the lender that reported).
+  Incorrect information on your report: {category: CREDIT_INFORMATION, rule: IOS_2021}
+  Improper use of your report: {category: CREDIT_INFORMATION, rule: IOS_2021}
+  Problem with a credit reporting company's investigation into an existing problem: {category: CREDIT_INFORMATION, rule: IOS_2021}
+  Unable to get your credit report or credit score: {category: CREDIT_INFORMATION, rule: IOS_2021}
+  Problem with fraud alerts or security freezes: {category: CREDIT_INFORMATION, rule: IOS_2021}
+  Credit monitoring or identity theft protection services: {category: CREDIT_INFORMATION, rule: IOS_2021}
+  Identity theft protection or other monitoring services: {category: CREDIT_INFORMATION, rule: IOS_2021}
+  # A fraud/scam complaint is about an unauthorised debit; the 2017 liability rules apply.
+  Fraud or scam: {category: UNAUTHORISED_TXN, rule: LIABILITY_2017}
+  # Marketing and disclosure problems are Fair Practices Code / mis-selling issues.
+  Confusing or missing disclosures: {category: FAIR_PRACTICES_CODE, rule: IOS_2021}
+  Confusing or misleading advertising or marketing: {category: FAIR_PRACTICES_CODE, rule: IOS_2021}
+  Advertising and marketing, including promotional offers: {category: FAIR_PRACTICES_CODE, rule: IOS_2021}
+  Advertising: {category: FAIR_PRACTICES_CODE, rule: IOS_2021}
+  # Surprise fees are "charges levied without notice" in RBI terms.
+  Unexpected or other fees: {category: CHARGES, rule: IOS_2021}
+  Unexpected fees: {category: CHARGES, rule: IOS_2021}
+
+products:
+  Checking or savings account:
+    # US checking/savings = Indian savings/current deposit accounts.
+    default: {category: DEPOSIT_ACCOUNTS, rule: IOS_2021}
+    issues:
+      # Low-balance fees match India's minimum-balance charges.
+      Problem caused by your funds being low: {category: CHARGES, rule: IOS_2021, mock_bank: WRONG_MIN_BALANCE_CHARGE}
+      # A third party debiting the account (ACH) is like an unauthorised NACH/e-mandate debit.
+      Problem with a lender or other company charging your account: {category: UNAUTHORISED_TXN, rule: LIABILITY_2017}
+      # Bank's handling of a dispute is a service deficiency on the account.
+      Problem with a company's investigation into an existing problem: {category: DEPOSIT_ACCOUNTS, rule: IOS_2021}
+
+  Credit card:
+    # Same product in India.
+    default: {category: CREDIT_CARD, rule: IOS_2021}
+    issues:
+      # Disputed or doubled purchases: closest planted mistake is a duplicate card debit.
+      Problem with a purchase shown on your statement: {category: CREDIT_CARD, rule: IOS_2021, mock_bank: CARD_DUPLICATE}
+      # Fees and interest on cards are charge complaints.
+      Fees or interest: {category: CHARGES, rule: IOS_2021}
+
+  Credit card or prepaid card:
+    # Older CFPB product name combining cards; card issues default to credit cards.
+    default: {category: CREDIT_CARD, rule: IOS_2021}
+    issues:
+      Problem with a purchase shown on your statement: {category: CREDIT_CARD, rule: IOS_2021, mock_bank: CARD_DUPLICATE}
+      Fees or interest: {category: CHARGES, rule: IOS_2021}
+      # These issue names come from the prepaid side; prepaid cards are PPIs in India.
+      Problem with a purchase or transfer: {category: DIGITAL_BANKING, rule: TAT_2019}
+      Trouble using the card: {category: DIGITAL_BANKING, rule: IOS_2021}
+      Problem getting a card or closing an account: {category: DIGITAL_BANKING, rule: IOS_2021}
+      # Overdraft on a card account: a charge complaint.
+      Problem with overdraft: {category: CHARGES, rule: IOS_2021}
+
+  Credit reporting, credit repair services, or other personal consumer reports:
+    # Older name; credit reports map to credit information companies.
+    default: {category: CREDIT_INFORMATION, rule: IOS_2021}
+    issues:
+      # A loan question filed under the wrong product; treat as a loan complaint.
+      Getting a loan: {category: LOANS_AND_ADVANCES, rule: IOS_2021}
+
+  Credit reporting or other personal consumer reports:
+    # Current name of the same product.
+    default: {category: CREDIT_INFORMATION, rule: IOS_2021}
+
+  Debt collection:
+    # In India, collection conduct is covered by the Fair Practices Code and
+    # RBI's rules on recovery agents (no harassment, calling hours, disclosure).
+    default: {category: FAIR_PRACTICES_CODE, rule: IOS_2021}
+    issues:
+      # "Debt not owed" is a dispute about the loan balance itself.
+      Attempts to collect debt not owed: {category: LOANS_AND_ADVANCES, rule: IOS_2021}
+
+  Debt or credit management:
+    # US debt-settlement and credit-repair firms. India has no RBI-regulated
+    # equivalent, so the ombudsman doesn't cover them.
+    default: {category: null, unmapped_reason: "Debt-settlement / credit-repair firms are not RBI-regulated entities"}
+    issues:
+      # Block the any-product marketing rule: the firm itself is still out of scope.
+      Confusing or missing disclosures: {category: null, unmapped_reason: "Debt-settlement / credit-repair firms are not RBI-regulated entities"}
+      Confusing or misleading advertising or marketing: {category: null, unmapped_reason: "Debt-settlement / credit-repair firms are not RBI-regulated entities"}
+      # Exception: an unauthorised debit from the customer's bank account is still a bank complaint.
+      Unauthorized withdrawals or charges: {category: UNAUTHORISED_TXN, rule: LIABILITY_2017}
+
+  Money transfer, virtual currency, or money service:
+    # Domestic transfers and wallets map to UPI / digital banking / PPIs.
+    default: {category: DIGITAL_BANKING, rule: IOS_2021}
+    issues:
+      # Money debited but not received in time: the failed-transaction TAT case.
+      Money was not available when promised: {category: DIGITAL_BANKING, rule: TAT_2019, mock_bank: UPI_FAILED_NO_CREDIT}
+      Other transaction problem: {category: DIGITAL_BANKING, rule: TAT_2019}
+      Wrong amount charged or received: {category: DIGITAL_BANKING, rule: TAT_2019}
+      Unauthorized transactions or other transaction problem: {category: UNAUTHORISED_TXN, rule: LIABILITY_2017}
+      # Paper instruments and FX are remittance complaints, outside the TAT framework.
+      Lost or stolen money order: {category: REMITTANCES, rule: IOS_2021}
+      Lost or stolen check: {category: REMITTANCES, rule: IOS_2021}
+      Incorrect exchange rate: {category: REMITTANCES, rule: IOS_2021}
+
+  Mortgage:
+    # Mortgage = home loan.
+    default: {category: LOANS_AND_ADVANCES, rule: IOS_2021}
+
+  Payday loan, title loan, or personal loan:
+    # Short-term and personal loans = retail loans / digital lending in India.
+    default: {category: LOANS_AND_ADVANCES, rule: IOS_2021}
+    issues: &payday_issues
+      # Fees not disclosed upfront: a KFS breach; matches the planted undisclosed loan fee.
+      Charged fees or interest you didn't expect: {category: FAIR_PRACTICES_CODE, rule: IOS_2021, mock_bank: LOAN_UNDISCLOSED_FEE}
+      # Recurring debits the customer can't stop: an unauthorised mandate debit.
+      Can't stop withdrawals from your bank account: {category: UNAUTHORISED_TXN, rule: LIABILITY_2017}
+      Money was taken from your bank account on the wrong day or for the wrong amount: {category: UNAUTHORISED_TXN, rule: LIABILITY_2017}
+      # A loan in the customer's name they never applied for is identity fraud.
+      Received a loan you didn't apply for: {category: UNAUTHORISED_TXN, rule: LIABILITY_2017}
+      # Repossession and vehicle handling are recovery conduct (Fair Practices Code).
+      Vehicle was repossessed or sold the vehicle: {category: FAIR_PRACTICES_CODE, rule: IOS_2021}
+      Vehicle was damaged or destroyed the vehicle: {category: FAIR_PRACTICES_CODE, rule: IOS_2021}
+      Property was sold: {category: FAIR_PRACTICES_CODE, rule: IOS_2021}
+      # Bundled insurance and other add-ons sold with the loan: mis-selling.
+      Problem with additional add-on products or services: {category: FAIR_PRACTICES_CODE, rule: IOS_2021}
+
+  Payday loan, title loan, personal loan, or advance loan:
+    # Current name of the same product (adds earned-wage advances); same mapping.
+    default: {category: LOANS_AND_ADVANCES, rule: IOS_2021}
+    issues: *payday_issues
+
+  Prepaid card:
+    # Prepaid cards are prepaid payment instruments (PPIs) in India.
+    default: {category: DIGITAL_BANKING, rule: IOS_2021}
+    issues:
+      Problem with a purchase or transfer: {category: DIGITAL_BANKING, rule: TAT_2019}
+
+  Student loan:
+    # Student loan = education loan.
+    default: {category: LOANS_AND_ADVANCES, rule: IOS_2021}
+    issues:
+      # Income share agreements and school-run loans have no Indian equivalent.
+      Issue with income share agreement: {category: null, unmapped_reason: "Income share agreements are not an RBI-regulated product"}
+      Issue where my lender is my school: {category: null, unmapped_reason: "Schools lending directly are not RBI-regulated entities"}
+
+  Vehicle loan or lease:
+    # Vehicle loan = auto loan. Leases are rare in Indian retail, so treat them as loans.
+    default: {category: LOANS_AND_ADVANCES, rule: IOS_2021}
+    issues:
+      # Repossession is recovery conduct.
+      Repossession: {category: FAIR_PRACTICES_CODE, rule: IOS_2021}
