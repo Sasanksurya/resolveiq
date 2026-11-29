@@ -79,3 +79,10 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **What:** Where the complaint data comes from (the pinned Hugging Face snapshot), why we don't use the live CFPB download (narratives announced for removal on 14 Aug 2026, removed from the published data from Release 24, Sep 2026), the snapshot's row counts and date ranges, exactly what's loaded, and caveats.
 - **Why:** Data provenance. Anyone reading results or metrics later can see which data produced them and its limits.
 - **Key concept:** *Point-in-time snapshot.* Pinning a dataset to a commit hash makes the pipeline reproducible even when the upstream source changes or disappears.
+
+### Interview prep: CFPB ingest pipeline
+- **In one line:** a pipeline that downloads a pinned snapshot of CFPB complaints, keeps the last 2 years of complaints that have text, takes a reproducible 100k sample, and loads it into Postgres, while using about 1 GB of RAM for 7.2M rows.
+- **Q: How did you handle a file bigger than your laptop's memory?** Streaming. Parquet is read in 50k-row batches, and only the columns needed (pass 1 reads just the dates). Each batch is filtered, then thrown away, and only the current best 100k rows are kept.
+- **Q: How is the sample reproducible?** Each row gets a random-looking number from hashing its complaint ID with a seed, and we keep the 100k smallest. The same IDs and seed always give the same sample, however the file is split into batches. A test caught that pandas ignores the seed for integer columns, so IDs are hashed as text.
+- **Q: The official source dropped the data you needed. What did you do?** I verified it (the 15-column CSV, the 14 Aug 2026 press release, Release 24), compared the available snapshots by measuring them, picked the newest one, pinned it to a commit for reproducibility, and documented the source and its limits in `docs/data_notes.md`.
+- **Gate passed:** `SELECT count(*) FROM cfpb_complaints` returns 100000, and 26 pytest tests pass.
