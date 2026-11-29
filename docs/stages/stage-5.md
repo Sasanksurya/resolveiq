@@ -258,6 +258,12 @@ docs/PROJECT_PLAN.md. Ask me before opening or closing any PR.
 First make a plan and wait for my approval.
 ```
 
+## Progress
+
+- **Session 1 (paused, 29 Nov):** model (c) is at 178/500 rows (Groq daily token limit). Partial: macro-F1 0.662 vs TF-IDF 0.672 on the same rows, 377 tokens per complaint. Resume on a day with no other qwen use.
+- **Session 2 (built without the LLM, 29 Nov):** `eval/golden/golden.jsonl` has 300 rows and passes `--check`. The schema lives in `eval/riq_eval/golden_schema.py` (not `eval/golden/schema.py`), so the code is a package. Still to do: the gpt-oss-20b paraphrase step (needs Groq) and your hand-check of the 50 rows in `eval/golden/HANDCHECK.md`.
+- **Session 3 (tools built, 29 Nov):** `eval/dedup/pairs.jsonl` has 200 pairs. The labeller and tuner are ready and tested. Waiting on you: label the pairs (`cd eval && uv run python -m riq_eval.dedup_label`), then `dedup_tune` chooses the threshold. `DEDUP_SIM_THRESHOLD` stays at the provisional 0.85 until then.
+
 ## Gate result
 
 *Not run yet.*
