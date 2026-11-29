@@ -7,10 +7,13 @@ dependencies = [
     "en-core-web-sm",
     "groq>=1.7.0",
     "httpx>=0.29.0",
+    "pgvector>=0.5.1",
     "presidio-analyzer>=2.2.366",
+    "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
     "python-dotenv>=1.2.4",
     "pyyaml>=6.0.4",
+    "rank-bm25>=0.2.2",
     "spacy>=3.8.18",
 ]
 
@@ -33,7 +36,6 @@ en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/dow
 
 [dependency-groups]
 dev = [
-    "psycopg[binary]>=3.3.9",
     "pytest>=9.2.0",
     "respx>=0.23.1",
 ]

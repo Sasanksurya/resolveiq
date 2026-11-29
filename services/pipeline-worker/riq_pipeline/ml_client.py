@@ -1,4 +1,4 @@
-"""HTTP client for ml-service (/classify and /embed), with timeouts and one typed error."""
+"""HTTP client for ml-service (/classify, /embed, /rerank), with timeouts and one typed error."""
 
 from __future__ import annotations
 
@@ -36,6 +36,11 @@ class _Embeddings(BaseModel):
     vectors: list[list[float]]
 
 
+class _Rerank(BaseModel):
+    model: str
+    scores: list[float]
+
+
 class MLClient:
     def __init__(self, base_url: str, timeout_s: float = DEFAULT_TIMEOUT_S,
                  transport: httpx.BaseTransport | None = None) -> None:
@@ -57,6 +62,13 @@ class MLClient:
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         return self._post("/embed", {"texts": texts}, _Embeddings).vectors
+
+    def rerank(self, query: str, passages: list[str]) -> list[float]:
+        """Cross-encoder scores, one per passage, same order (higher = more relevant)."""
+        scores = self._post("/rerank", {"query": query, "passages": passages}, _Rerank).scores
+        if len(scores) != len(passages):
+            raise MLServiceError("ml-service /rerank returned the wrong number of scores")
+        return scores
 
     def _post[M: BaseModel](self, path: str, payload: dict, model: type[M]) -> M:
         try:
