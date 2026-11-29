@@ -79,6 +79,53 @@ Test set: 11,146 complaints. The weakest class is "Debt or credit management" (2
 cd services/ml-service && uv run python -m ml_service.llm_eval
 ```
 
+## Complaint pipeline and gateway API (Stage 4, in progress)
+
+`services/gateway-api` takes complaints from a bank's system and runs the LangGraph pipeline in `services/pipeline-worker` (`riq_pipeline`): redact → classify → de-duplicate → verify with the mock bank → retrieve the RBI clause → draft → wait for an analyst. Money, compensation and dates are computed in Python; the LLM only writes the words, and guardrails check every number. Only redacted text is ever stored.
+
+**One-time setup** (after `docker compose up -d db mock-bank` and seeding the mock bank):
+
+1. Add the Stage 4 variables to `.env` (see `.env.example`): `RIQ_APP_DB_USER`, `RIQ_APP_DB_PASSWORD`, `BANK_API_KEY`, `JWT_SECRET` (32+ characters), `ANALYST_USERNAME`, `ANALYST_PASSWORD_HASH`, `CLASSIFIER_MODEL_PATH`, `GROQ_API_KEY`. Make the password hash with the command below and wrap it in **single quotes** in `.env`, because it contains `$` signs.
+2. Create the schema, the app role and the checkpoint tables, then index the RBI clauses (ml-service must be running for the index step):
+
+```bash
+cd services/gateway-api && uv run python -m app.hash_password
+```
+
+```bash
+cd services/gateway-api && uv run python -m app.migrate
+```
+
+```bash
+docker compose up -d --build
+```
+
+```bash
+cd services/pipeline-worker && ML_SERVICE_URL=http://127.0.0.1:8002 uv run python -m riq_pipeline.index_rbi
+```
+
+**File the test customer's UPI complaint** (customer 201 in the seeded mock bank). Sending it again with the same `Idempotency-Key` returns the same case:
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/v1/complaints -H "X-API-Key: $BANK_API_KEY" -H "Idempotency-Key: demo-upi-0001" -H "Content-Type: application/json" -d '{"customer_id": 201, "txn_ref": "UPI684866618892", "text": "On 20 Nov 2026 I paid Rs 12,000 by UPI to freshmart.store@okaxis. The amount was debited from my account but the merchant says it was never received. Please reverse it."}'
+```
+
+**Log in and read or approve the case** (replace `RIQ-10001` with the id you got back):
+
+```bash
+TOKEN=$(curl -s -X POST http://127.0.0.1:8000/v1/auth/login -H "Content-Type: application/json" -d '{"username": "analyst", "password": "<your password>"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+```
+
+```bash
+curl -s http://127.0.0.1:8000/v1/cases/RIQ-10001 -H "Authorization: Bearer $TOKEN"
+```
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/v1/cases/RIQ-10001/approve -H "Authorization: Bearer $TOKEN"
+```
+
+OpenAPI docs: <http://127.0.0.1:8000/docs>. Ports (all bound to 127.0.0.1): gateway 8000, mock bank 8001, ml-service 8002.
+
 ## Status
 
 Stage 3 (classifier) is done for models (a) and (b); model (c), Groq zero-shot, resumes on its 500-row sample when the free-tier daily quota frees up. Duplicate-detection tuning (200 labelled pairs) is still open.

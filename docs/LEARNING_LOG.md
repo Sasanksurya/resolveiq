@@ -447,3 +447,54 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 
 ### Tests: `test_retrieve.py`, `test_rbi_clauses.py`, `test_guardrails.py`, `test_draft.py`, `test_draft_live.py` (+ chain tests in `test_llm.py`)
 - **What:** Rule filter, RRF, BM25, rerank and degraded modes with fakes. Live retrieval puts the right TAT row first for the UPI, ATM and Hinglish UPI complaints. Each guardrail is tested with a failing draft. The fallback chain is tested with Groq faked. Prompt injection can't change an amount. One live draft runs only with `RUN_LIVE_LLM=1`.
+
+---
+
+## 2026-11-29 · Stage 4 Session 4: LangGraph flow and the gateway API
+
+### `riq_pipeline/graph.py`
+- **What:** The pipeline as a LangGraph `StateGraph`: classify → dedup → verify → retrieve → draft → await_approval → human_gate → finalise. Conditional edges send a case to `needs_human` when the LLM failed, injection is suspected, it's an exact duplicate, the facts don't verify, the bank is down, or the draft fails. Both waiting states lead to `human_gate`, which pauses with `interrupt()`.
+- **Why:** A complaint can wait days for an analyst. A checkpointed graph pauses with all its state saved, and resumes exactly where it stopped, even after a restart.
+- **Key concepts:**
+  - *interrupt / Command(resume=...):* the graph stops and hands control to a person; their decision is the value `interrupt()` returns.
+  - *Thread id = case id:* one checkpoint history per case.
+  - *Pause in its own node:* LangGraph re-runs the paused node from the top on resume, and a node's update isn't saved until it finishes, so the status is set one node *before* the pause.
+  - *Dependency injection:* the graph gets bank, ml, LLM, retrieval store and a `record` callback, so tests run it with fakes and an in-memory checkpointer.
+
+### `services/gateway-api/` (new uv project: `pyproject.toml`, `uv.lock`)
+- **What:** The FastAPI gateway. It imports `riq_pipeline` as an editable path dependency.
+
+### `sql/schema.sql` and `app/migrate.py`
+- **What:** Tables `riq.cases`, `riq.audit_log` and `riq.idempotency_keys`, the `riq_graph` schema for LangGraph's checkpoint tables, and the `riq_app` role with minimal grants. `uv run python -m app.migrate` runs on the host as admin and is safe to repeat.
+- **Why:** The running service should never have more rights than it needs.
+- **Key concepts:** *Least privilege* (the gateway can't alter tables); *append-only audit log* (the app role has INSERT and SELECT but no UPDATE, DELETE or TRUNCATE, and a test proves it); *only redacted text is stored*, including in the checkpoints (another test searches every table for the raw name).
+
+### `app/config.py`
+- **What:** Settings from env vars. It checks that `JWT_SECRET` is long enough and that password hashes really are argon2.
+
+### `app/auth.py` and `app/hash_password.py`
+- **What:** The bank side uses an `X-API-Key` compared with `hmac.compare_digest`. The console side logs in with username and password (argon2 hashes from env) and gets an HS256 JWT valid for 60 minutes, with roles analyst and manager. `hash_password` prompts for a password and prints its hash.
+- **Key concepts:** *constant-time comparison* (stops timing attacks on keys and usernames); *dummy hash for unknown users* (a login takes the same time whether or not the user exists); *never store passwords* (only hashes, from env).
+
+### `app/db.py`
+- **What:** `CaseRepo`. It creates a case and its idempotency key in one transaction, `record()` applies the pipeline's changes and writes one audit row (before/after of only what changed), and it also handles reads, lists and earlier cases for dedup.
+- **Key concepts:** *Idempotency keys* (a retried request returns the same case, while the same key with a different body gets 409); *SELECT … FOR UPDATE* (two updates to one case can't interleave); *JSONB* for structured case data.
+
+### `app/runner.py`
+- **What:** `Pipeline.start()` runs the graph as a FastAPI background task and turns any crash into `needs_human`. `Pipeline.decide()` resumes the paused graph with an analyst's decision, and a crashed run can still be escalated.
+
+### `app/models.py`, `app/main.py`, `app/server.py`
+- **What:** Request and response models and the endpoints: `POST /v1/complaints` (202 + case id), `GET /v1/cases[/{id}]`, `POST /v1/cases/{id}/approve | edit | escalate`, `POST /v1/auth/login`, `GET /health`. Rate limits come from slowapi. An edited reply goes through the same guardrails as an LLM draft.
+- **Key concepts:** *202 Accepted + background task* (the bank isn't kept waiting for LLM calls); *`extra="forbid"`* (a caller can't sneak in fields like `refund`).
+
+### `tests/conftest.py`, `tests/test_api.py`
+- **What:** 21 tests against a throwaway `resolveiq_test` database with a separate test role, using fakes for the bank, ml-service and the LLM. They cover the happy path, idempotency, auth, rate limits, routing to needs_human, approve/edit/escalate, resuming after a restart, the append-only audit log, and the "no raw PII anywhere" check.
+
+### `services/ml-service/Dockerfile`, `services/gateway-api/Dockerfile`, `.dockerignore`, `docker-compose.yml`
+- **What:** Two new images, built from the repo root so they get `config/` and the sibling service. ml-service installs CPU-only torch (same version as the lock) instead of the 5 GB CUDA build. Compose adds both services on 127.0.0.1, mounts the model artifacts read-only, and caches Hugging Face models in a volume.
+- **Key concepts:** *build context* (what Docker can see; `.dockerignore` keeps `.env`, data and artifacts out of images); *health checks + depends_on* (the gateway starts only after db, mock bank and ml-service are healthy); *non-root user* in every image.
+
+### Fixes found by the live end-to-end run (Session 4)
+- **Bank text is personal data too.** Verify copied the bank's transaction description ("UPI paid to someone@oksbi") into its facts, which are stored, audited and checkpointed. The complaint text was redacted, but this third-party UPI ID wasn't. `verify._safe()` now redacts bank descriptions. The gateway's fake bank uses a real-looking UPI ID so the "no raw PII anywhere" test covers it; the test was confirmed to fail on the old code.
+- **uv's cache was baked into the images** (1.6 GB in ml-service). `UV_NO_CACHE=1` in the Dockerfiles: ml-service 5.03 → 2.87 GB, gateway 1.37 → 0.87 GB.
+- **Shell pitfall:** `cmd <<EOF 3<&0` makes fd 3 a copy of the heredoc, not of the pipe, so a password piped that way arrives empty. Pass secrets on stdin to a script *file*, and assert their length before using them.
