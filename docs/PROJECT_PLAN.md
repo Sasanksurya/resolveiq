@@ -366,7 +366,8 @@ Build in 10 stages, with no calendar weeks. The moment a stage passes its gate c
 
 - [x] Mock bank API with Faker data (fixed seed), read-only endpoints
 - [x] Planted mistakes and the answer key; you as the test customer
-- [ ] RBI documents downloaded; CFPB-to-RBI category map
+- [x] CFPB-to-RBI category map (`config/category_map.yaml`); RBI source links (`data/rbi/sources.md`)
+- [ ] RBI documents downloaded: to be downloaded in Stage 4 (RBI site CAPTCHA blocks automated download)
 
 *Gate:* tests prove every planted mistake type and its compensation maths.
 

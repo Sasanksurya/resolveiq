@@ -3,9 +3,9 @@
 The RBI documents ResolveIQ cites. The PDFs live in `data/raw/rbi/`, which is
 git-ignored, so only this list is committed. Links are to rbi.org.in.
 
-> **Downloading:** `rbidocs.rbi.org.in` shows a CAPTCHA to scripts, so open
-> each PDF link in a browser and save it under the local file name given.
-> Then record its SHA-256 below (`sha256sum data/raw/rbi/*.pdf`).
+> **PDFs: to be downloaded in Stage 4 (RBI site CAPTCHA blocks automated download).**
+> When that happens, open each PDF link in a browser, save it under the local
+> file name given, and record its SHA-256 below (`sha256sum data/raw/rbi/*.pdf`).
 
 | # | Document | Reference | Date | Local file |
 |---|----------|-----------|------|------------|
@@ -19,7 +19,7 @@ git-ignored, so only this list is committed. Links are to rbi.org.in.
 - Scheme PDF: <https://rbidocs.rbi.org.in/rdocs/content/pdfs/RBIOS2021_121121.pdf>
 - Amended text (later version on the same page): <https://rbidocs.rbi.org.in/rdocs/content/pdfs/RBIOS2021_121121_A.pdf>
 - Amendments of 5 Aug 2022: <https://rbidocs.rbi.org.in/rdocs/content/pdfs/RBIOS2021_amendments05082022.pdf>
-- SHA-256: _to fill in after download_
+- PDF status: to be downloaded in Stage 4 (RBI site CAPTCHA blocks automated download). SHA-256: pending.
 - **What we use it for:** it is the escalation route for complaints against
   RBI-regulated entities, and its ground for a complaint is "deficiency in
   service". It merged the Banking Ombudsman (2006), NBFC Ombudsman (2018) and
@@ -31,7 +31,7 @@ git-ignored, so only this list is committed. Links are to rbi.org.in.
 
 - Circular page: <https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=11693>
 - PDF: <https://rbidocs.rbi.org.in/rdocs/notification/PDFs/CIRCULAR677EC931A7A65E4D99AA957D8E85BC0A2A.PDF>
-- SHA-256: _to fill in after download_
+- PDF status: to be downloaded in Stage 4 (RBI site CAPTCHA blocks automated download). SHA-256: pending.
 - **What we use it for:** the auto-reversal deadlines and the per-day
   compensation owed on failed transactions (T = transaction date, calendar
   days). For example, ATM debited but cash not dispensed: reverse by T+5,
@@ -43,7 +43,7 @@ git-ignored, so only this list is committed. Links are to rbi.org.in.
 
 - Circular page: <https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=11040>
 - PDF: <https://rbidocs.rbi.org.in/rdocs/notification/PDFs/NOTI15D620D2C4D2CA4A33AABC928CA6204B19.PDF>
-- SHA-256: _to fill in after download_
+- PDF status: to be downloaded in Stage 4 (RBI site CAPTCHA blocks automated download). SHA-256: pending.
 - **What we use it for:** fraud and unauthorised-debit complaints. The customer
   has zero liability when the bank is at fault, or when there is a third-party
   breach that the customer reports within 3 working days. Liability is limited
