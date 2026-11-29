@@ -50,8 +50,8 @@ class FakeBank:
 
     def _txn(self) -> Transaction:
         return Transaction(id=1, txn_ref=UPI_REF, account_id=305, loan_id=None, channel="UPI", direction="debit",
-                           amount="12000.00", status=self.status, counterparty="x@okaxis",
-                           description="UPI paid to x@okaxis", created_at=datetime(2026, 11, 20, 14, 5, tzinfo=IST))
+                           amount="12000.00", status=self.status, counterparty="freshmart.store@okaxis",
+                           description="UPI paid to freshmart.store@okaxis", created_at=datetime(2026, 11, 20, 14, 5, tzinfo=IST))
 
     def get_transaction(self, txn_ref: str) -> Transaction:
         if txn_ref != UPI_REF:

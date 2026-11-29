@@ -232,3 +232,14 @@ def test_scan_uses_the_claim_to_pick_between_candidates() -> None:
 def test_scan_cannot_verify_an_atm_claim_without_a_ref() -> None:
     r = run(one_account_bank(txn(10, "ATM", "500.00")), claimed=M.ATM_NOT_DISPENSED)
     assert not r.verified and "needs the transaction ref" in r.reasons[0]
+
+
+def test_counterparty_upi_ids_from_the_bank_are_redacted_in_facts() -> None:
+    """Facts are stored and audited; a P2P counterparty's UPI ID is someone else's personal data."""
+    t = txn(10, "UPI", "900.00", status="pending", description="UPI paid to ramesh72@oksbi")
+    r = run(one_account_bank(t), t.txn_ref)
+    text = " ".join(f.value for f in r.facts) + " ".join(r.reasons)
+    assert r.verified and "ramesh72@oksbi" not in text and "<UPI_ID_1>" in text
+    unverified = run(one_account_bank(txn(10, "UPI", "900.00", description="UPI paid to ramesh72@oksbi")),
+                     None)
+    assert "ramesh72@oksbi" not in " ".join(f.value for f in unverified.facts) + " ".join(unverified.reasons)

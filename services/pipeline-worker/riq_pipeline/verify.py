@@ -7,7 +7,8 @@ or Verify cannot tell, return verified=False with reasons: the case goes to a
 human instead of anyone guessing.
 
 Written from the bank's API only (never imports services/mock-bank/plant.py),
-and read-only: it never writes to the bank.
+and read-only: it never writes to the bank. Bank descriptions copied into facts are
+redacted (a counterparty UPI ID is a third party's personal data).
 
 BankUnavailable is NOT caught here. It is temporary, so the caller (the
 pipeline) decides whether to retry or hand the case to a human.
@@ -270,7 +271,7 @@ def _settled_reason(txn: Transaction) -> str:
 
 def _txn_facts(txn: Transaction) -> list[Fact]:
     return [Fact(label="Transaction", value=txn.txn_ref),
-            Fact(label="What", value=f"{txn.channel} {txn.direction}: {txn.description}"),
+            Fact(label="What", value=f"{txn.channel} {txn.direction}: {_safe(txn.description)}"),
             Fact(label="Amount", value=f"Rs {txn.amount:,}"),
             Fact(label="Status at bank", value=txn.status),
             Fact(label="When (IST)", value=_ist(txn))]
@@ -281,7 +282,15 @@ def _ist(txn: Transaction) -> str:
 
 
 def _kind(txn: Transaction) -> str:
-    return f"A {txn.channel} {txn.direction} ({txn.description})"
+    return f"A {txn.channel} {txn.direction} ({_safe(txn.description)})"
+
+
+def _safe(bank_text: str) -> str:
+    """Bank descriptions can name a third party (e.g. "UPI paid to ramesh72@oksbi").
+    Facts are stored and audited, so they get the same redaction as complaint text."""
+    from riq_pipeline.redact import redact  # lazy: loading spaCy is only needed when facts are built
+
+    return redact(bank_text).text
 
 
 def _minutes(delta: timedelta) -> int:
