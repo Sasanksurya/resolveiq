@@ -13,6 +13,7 @@ cd eval && uv run python -m riq_eval.build_golden --check  # re-derive every lab
 
 - **Labels come only from code.** Amounts, delay days and mistake types are copied from `bank_eval.answer_key`, which the pipeline can never see. The RBI category and clause for each mistake type are fixed tables in `riq_eval/build_golden.py`. No LLM produces a label.
 - **The text comes from templates** (`riq_eval/templates.py`), filled with real values from the bank: amount, date, ref, payee, ATM, merchant, loan number. Amounts and dates are written in several Indian styles (`Rs 12,000`, `₹1,23,456.78`, `12,000 rupees`, `20/11/2026`, `20th November 2026`).
+- **Realistic identifiers.** Aadhaar numbers carry a valid Verhoeff check digit, like real ones (the redactor checks it).
 - **Deterministic.** The same bank seed gives the same file, byte for byte. `--check` rebuilds the set and fails if the file differs, if any amount disagrees with the answer key, if a ref isn't the customer's, if a duplicate points at a later case, or if a PII value isn't in the text.
 - **Rewording with an LLM is a separate step that hasn't run yet.** A cached gpt-oss-20b paraphrase will reword the text so it doesn't all read like templates. It may change `text` and set `wording: "paraphrased"`; it never touches `expected`.
 
@@ -41,4 +42,4 @@ All 188 planted mistakes appear exactly once as an original complaint: UPI 50, A
 
 ## Hand-check
 
-`HANDCHECK.md` holds 50 random rows (seed 7) to read by hand. Fixes go into the templates or the builder, followed by a rebuild. Never edit `golden.jsonl` by hand.
+`HANDCHECK.md` holds 50 random rows (seed 7, `--handcheck` rewrites it) to read by hand. Fixes go into the templates or the builder, followed by a rebuild. Never edit `golden.jsonl` by hand.

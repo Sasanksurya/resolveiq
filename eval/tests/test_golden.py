@@ -63,6 +63,16 @@ def test_every_mistake_type_has_templates_in_every_language() -> None:
     assert set(T.RETOLD) == set(bg.CATEGORY)
 
 
+def test_fake_aadhaar_numbers_pass_the_checksum_the_redactor_uses() -> None:
+    from riq_pipeline.redact import verhoeff_valid
+
+    rng = random.Random(1)
+    for _ in range(200):
+        number = bg.fake_aadhaar(rng)
+        assert len(number) == 14 and number[0] in "23456789"
+        assert verhoeff_valid(number.replace(" ", ""))
+
+
 # ---------------------------------------------------------------- the committed file
 
 

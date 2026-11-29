@@ -157,8 +157,7 @@ class Builder:
     def with_pii(self, text: str, customer_id: int) -> tuple[str, list[str]]:
         c = self.snap.customers[customer_id]
         acct = self.snap.account_of(customer_id)
-        aadhaar = " ".join(f"{self.rng.randint(2000, 9999)}" if i == 0 else f"{self.rng.randint(0, 9999):04d}"
-                           for i in range(3))
+        aadhaar = fake_aadhaar(self.rng)
         parts = [f"My name is {c.full_name}.", f"Account number {acct.account_number}, IFSC {acct.ifsc}.",
                  f"PAN {c.pan}.", f"Aadhaar {aadhaar}.", f"Call me on {c.phone} or email {c.email}."]
         self.rng.shuffle(parts)
@@ -319,6 +318,34 @@ class Builder:
         return chosen
 
 
+# ---------- fake Aadhaar numbers ----------
+
+# Verhoeff tables: every real Aadhaar number's last digit is a Verhoeff check digit,
+# so a test number without one isn't realistic (and a careful redactor rejects it).
+_D = [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 2, 3, 4, 0, 6, 7, 8, 9, 5], [2, 3, 4, 0, 1, 7, 8, 9, 5, 6],
+      [3, 4, 0, 1, 2, 8, 9, 5, 6, 7], [4, 0, 1, 2, 3, 9, 5, 6, 7, 8], [5, 9, 8, 7, 6, 0, 4, 3, 2, 1],
+      [6, 5, 9, 8, 7, 1, 0, 4, 3, 2], [7, 6, 5, 9, 8, 2, 1, 0, 4, 3], [8, 7, 6, 5, 9, 3, 2, 1, 0, 4],
+      [9, 8, 7, 6, 5, 4, 3, 2, 1, 0]]
+_P = [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 5, 7, 6, 2, 8, 3, 0, 9, 4], [5, 8, 0, 3, 7, 9, 6, 1, 4, 2],
+      [8, 9, 1, 6, 0, 4, 3, 5, 2, 7], [9, 4, 5, 3, 1, 2, 6, 8, 7, 0], [4, 2, 8, 6, 5, 7, 3, 9, 0, 1],
+      [2, 7, 9, 3, 8, 0, 6, 4, 1, 5], [7, 0, 4, 6, 9, 1, 3, 2, 5, 8]]
+_INV = [0, 4, 3, 2, 1, 5, 6, 7, 8, 9]
+
+
+def verhoeff_check_digit(digits: str) -> int:
+    c = 0
+    for i, d in enumerate(reversed(digits)):
+        c = _D[c][_P[(i + 1) % 8][int(d)]]
+    return _INV[c]
+
+
+def fake_aadhaar(rng: random.Random) -> str:
+    """12 digits, first digit 2-9, valid Verhoeff check digit, written as 'XXXX XXXX XXXX'."""
+    body = str(rng.randint(2, 9)) + "".join(str(rng.randint(0, 9)) for _ in range(10))
+    number = body + str(verhoeff_check_digit(body))
+    return f"{number[:4]} {number[4:8]} {number[8:]}"
+
+
 # ---------- files and checks ----------
 
 
@@ -410,13 +437,47 @@ def print_sample(cases: list[GoldenCase], n: int, seed: int) -> None:
               f"{' reason=' + e.needs_human_reason if e.needs_human_reason else ''}\n")
 
 
+HANDCHECK_PATH = GOLDEN_PATH.parent / "HANDCHECK.md"
+
+
+def write_handcheck(cases: list[GoldenCase], n: int = 50, seed: int = 7, path: Path = HANDCHECK_PATH) -> None:
+    """A sheet of n random rows to read by hand (fixes go into templates/builder, never the jsonl)."""
+    out = ["# Golden set hand-check (50 random rows)", "",
+           f"Made by `uv run python -m riq_eval.build_golden --handcheck` (seed {seed}). For each row, tick "
+           "**Reads real** if a customer could plausibly write it, and **Label right** if the expected answer is "
+           "what a careful analyst would conclude. Write fixes in Notes; fixes go into the templates or the "
+           "builder, never into golden.jsonl by hand.", "", "Checked by: _____  Date: _____", ""]
+    for c in sorted(random.Random(seed).sample(cases, n), key=lambda c: c.id):
+        e = c.expected
+        if e.bank_at_fault:
+            label = (f"{e.mistake_type}, refund Rs {e.refund}, compensation Rs {e.compensation}, "
+                     f"{e.delay_days} days late")
+        elif e.dedup and e.dedup != "unique":
+            label = f"{e.dedup} of {e.duplicate_of}"
+        else:
+            label = f"bank_at_fault={e.bank_at_fault}"
+        reason = f" ({e.needs_human_reason})" if e.needs_human_reason else ""
+        out += [f"### {c.id} · {c.group} · {c.language} · {c.channel}",
+                f"Customer {c.customer_id}, API txn_ref: `{c.txn_ref}`", "",
+                "> " + c.text.replace("\n", "\n> "), "",
+                f"**Expected:** status {e.status or 'not judged'}{reason}; category "
+                f"{e.rbi_category or 'not judged'}; {label}", "",
+                "- [ ] Reads real  - [ ] Label right  · Notes: ", ""]
+    path.write_text("\n".join(out), encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true", help="check golden.jsonl against the answer key")
     parser.add_argument("--sample", type=int, metavar="N", help="print N random rows to hand-check")
     parser.add_argument("--sample-seed", type=int, default=7)
+    parser.add_argument("--handcheck", action="store_true", help="write HANDCHECK.md (50 random rows)")
     args = parser.parse_args(argv)
 
+    if args.handcheck:
+        write_handcheck(read_golden())
+        print(f"wrote {HANDCHECK_PATH}")
+        return 0
     if args.sample:
         print_sample(read_golden(), args.sample, args.sample_seed)
         return 0
