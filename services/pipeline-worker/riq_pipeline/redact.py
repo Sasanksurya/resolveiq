@@ -155,7 +155,13 @@ def _recognizers() -> list[EntityRecognizer]:
 def analyzer() -> AnalyzerEngine:
     """Built once per process: loading spaCy takes about a second."""
     provider = NlpEngineProvider(nlp_configuration={
-        "nlp_engine_name": "spacy", "models": [{"lang_code": "en", "model_name": SPACY_MODEL}]})
+        "nlp_engine_name": "spacy", "models": [{"lang_code": "en", "model_name": SPACY_MODEL}],
+        # Only spaCy's PERSON label is used; ignoring the rest keeps the logs quiet.
+        "ner_model_configuration": {
+            "model_to_presidio_entity_mapping": {"PERSON": "PERSON", "PER": "PERSON"},
+            "labels_to_ignore": ["CARDINAL", "ORDINAL", "DATE", "TIME", "MONEY", "PERCENT", "QUANTITY",
+                                 "ORG", "GPE", "LOC", "NORP", "FAC", "PRODUCT", "EVENT", "WORK_OF_ART",
+                                 "LAW", "LANGUAGE"]}})
     registry = RecognizerRegistry(supported_languages=["en"])
     for recognizer in _recognizers():
         registry.add_recognizer(recognizer)

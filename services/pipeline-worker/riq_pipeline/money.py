@@ -83,3 +83,19 @@ def refund(amount: Decimal) -> Decimal:
     if amount <= 0:
         raise ValueError("refund amount must be positive")
     return to_money(amount)
+
+
+DEFAULT_CREDIT_DAYS = 1
+
+
+def credit_by(as_of: date, days: int | None = None) -> date:
+    """The date the reply promises the refund and compensation by (as_of + REFUND_CREDIT_DAYS).
+
+    A bank policy choice, not an RBI rule. Computed here so the LLM only copies it.
+    """
+    if days is None:
+        load_env()
+        days = int(os.environ.get("REFUND_CREDIT_DAYS") or DEFAULT_CREDIT_DAYS)
+    if days < 0:
+        raise ValueError("REFUND_CREDIT_DAYS must be 0 or more")
+    return as_of + timedelta(days=days)

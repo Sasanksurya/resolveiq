@@ -105,3 +105,13 @@ def test_as_of_date_falls_back_to_today_in_ist(monkeypatch: pytest.MonkeyPatch) 
     now = datetime(2026, 11, 28, 20, 0, tzinfo=timezone.utc)
     assert money.as_of_date(now) == date(2026, 11, 29)
     assert money.today_ist(now - timedelta(hours=2)) == date(2026, 11, 28)  # 23:30 IST
+
+
+def test_credit_by_is_as_of_plus_configured_days(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert money.credit_by(date(2026, 11, 28), 1) == date(2026, 11, 29)
+    assert money.credit_by(date(2026, 12, 31), 1) == date(2027, 1, 1)
+    monkeypatch.setattr(money, "load_env", lambda: None)
+    monkeypatch.setenv("REFUND_CREDIT_DAYS", "3")
+    assert money.credit_by(date(2026, 11, 28)) == date(2026, 12, 1)
+    with pytest.raises(ValueError):
+        money.credit_by(date(2026, 11, 28), -1)
