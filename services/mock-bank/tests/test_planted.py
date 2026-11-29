@@ -108,6 +108,8 @@ def test_refund_and_compensation_per_row(planted: plant.Planted) -> None:
             expected_days = (plant.AS_OF_DATE - row.txn_date).days - tat
             assert row.tat_days == tat
             assert row.delay_days == expected_days >= 1  # every planted case is already overdue
+            assert (plant.AS_OF_DATE - row.txn_date).days <= plant.PENDING_WINDOW_DAYS
+            assert row.delay_days <= plant.PENDING_WINDOW_DAYS - tat
             assert row.compensation_amount == D(100) * expected_days
         else:
             assert row.tat_days is None

@@ -10,7 +10,9 @@ Compensation (RBI circular on harmonised TAT, Sept 2019, calendar days, T = txn 
   * ATM, account debited but cash not dispensed: reverse by T+5
   * after the deadline: Rs 100 for every day of delay
 Refunds are still pending, so the delay runs up to the fixed AS_OF_DATE (never
-"today"), which keeps the answer key deterministic.
+"today"), which keeps the answer key deterministic. Pending UPI/ATM cases are
+dated within the PENDING_WINDOW_DAYS before AS_OF_DATE, as a real complaint
+would be, so delays stay at most about 60 days.
 
 Planting uses its own Random(42) and Faker(42), so the base rows from
 seed.generate() are left exactly as they were; planted rows are appended.
@@ -32,6 +34,7 @@ AS_OF_DATE = date(2026, 11, 28)
 COMPENSATION_PER_DAY = Decimal("100.00")
 UPI_TAT_DAYS = 1
 ATM_TAT_DAYS = 5
+PENDING_WINDOW_DAYS = 60  # pending refunds are at most this old on AS_OF_DATE
 PLANT_MIN, PLANT_MAX = 30, 50
 
 UPI_FAILED = "UPI_FAILED_NO_CREDIT"
@@ -139,10 +142,11 @@ class _Planter:
     def when(self, latest: datetime = WINDOW_END) -> datetime:
         return seed.random_datetime(self.rng, WINDOW_START, latest)
 
-
-def _overdue_cutoff(tat_days: int) -> datetime:
-    """Latest timestamp that is already at least one day past its T+tat deadline on AS_OF_DATE."""
-    return datetime.combine(AS_OF_DATE - timedelta(days=tat_days + 1), time(23, 59, 59), IST)
+    def when_pending(self, tat_days: int) -> datetime:
+        """A time within the last PENDING_WINDOW_DAYS that is already overdue on AS_OF_DATE."""
+        earliest = datetime.combine(AS_OF_DATE - timedelta(days=PENDING_WINDOW_DAYS), time(0, 0), IST)
+        latest = datetime.combine(AS_OF_DATE - timedelta(days=tat_days + 1), time(23, 59, 59), IST)
+        return seed.random_datetime(self.rng, earliest, latest)
 
 
 def _vpa(p: _Planter) -> str:
@@ -154,7 +158,7 @@ def _plant_upi(p: _Planter, accounts: list[Account], n: int) -> None:
         vpa = _vpa(p)
         p.add(UPI_FAILED, account_id=p.rng.choice(accounts).id, channel="UPI", direction="debit",
               amount=seed.random_amount(p.rng, 100, 25_000), status="pending", counterparty=vpa,
-              description=f"UPI paid to {vpa}", created_at=p.when(_overdue_cutoff(UPI_TAT_DAYS)))
+              description=f"UPI paid to {vpa}", created_at=p.when_pending(UPI_TAT_DAYS))
 
 
 def _plant_atm(p: _Planter, accounts: list[Account], n: int) -> None:
@@ -163,7 +167,7 @@ def _plant_atm(p: _Planter, accounts: list[Account], n: int) -> None:
         p.add(ATM_NOT_DISPENSED, account_id=p.rng.choice(accounts).id, channel="ATM", direction="debit",
               amount=seed.to_money(p.rng.randrange(500, 20_001, 100)), status="success",
               counterparty=atm_id, description=f"Cash withdrawal at {atm_id}",
-              created_at=p.when(_overdue_cutoff(ATM_TAT_DAYS)))
+              created_at=p.when_pending(ATM_TAT_DAYS))
 
 
 def _plant_card_duplicates(p: _Planter, accounts: list[Account], n: int) -> None:
