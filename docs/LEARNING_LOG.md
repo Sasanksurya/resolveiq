@@ -257,3 +257,14 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 ### `tests/test_encoder.py`
 - **What:** Checks the chunked embedding with a fake model: chunks of 256 (4 in the test) are reassembled in order, the on-disk cache is reused, and long texts are cut to 2,000 characters.
 - **Why:** The machine has ~3.8 GB RAM, so embeddings are computed 256 texts at a time into a memory-mapped `.npy` file instead of one big in-memory array.
+
+---
+
+## 2026-11-29 · Stage 4 planning
+
+### `docs/stages/stage-4.md`
+- **What:** The Stage 4 plan split into 6 sessions: Verify and the money maths; redact, classify and de-duplicate; retrieval, LLM fallback and guardrails; the LangGraph flow and gateway API; the React console; and the gate check. Each session has a goal, files, a "done when" check and the exact prompt to paste.
+- **Why:** Stage 4 is the MVP and too big for one sitting. Splitting it means every session ends with something tested.
+- **Key concepts:**
+  - *Decisions recorded up front:* local demo first (deploy later), Groq → second Groq model → manual reply, RBI clause summaries until the PDFs are downloaded, a demo login with rate limits, a simple de-dup rule, and all 5 planted mistake types verified by code.
+  - *Riskiest, most deterministic part first:* Verify and the money maths come before any LLM work, and are proven against the answer key.
