@@ -1,0 +1,28 @@
+[project]
+name = "riq-pipeline"
+version = "0.1.0"
+description = "ResolveIQ complaint pipeline: verify, money maths and (later) the LangGraph flow"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "httpx>=0.29.0",
+    "pydantic>=2.14.4",
+    "python-dotenv>=1.2.4",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["riq_pipeline"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["integration: needs the running db and mock-bank (docker compose up -d)"]
+
+[dependency-groups]
+dev = [
+    "psycopg[binary]>=3.3.9",
+    "pytest>=9.2.0",
+    "respx>=0.23.1",
+]
