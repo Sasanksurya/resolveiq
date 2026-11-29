@@ -101,3 +101,60 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **Q: What did EDA change in your plan?** Three things. Product labels have to be mapped old-to-new using `(product, sub_product)`, because two old products split in two. The classifier needs class weighting or stratified sampling because of the 75% credit-reporting share. Spike detection must ignore the incomplete last two months.
 - **Q: How did you find the renamed products?** For each product I compared its first and last date seen. Three stopped on 2023-08-24 and five started on 2023-08-25. Joining on sub-product names gave the mapping, with no guessing.
 - **Gate passed:** all 10 queries run through `run_all.sh`, and `docker compose up -d` plus `SELECT count(*) FROM cfpb_complaints` returns 100000.
+
+---
+
+## 2026-11-29 · Stage 2: mock bank (data + read-only API)
+
+### `services/*/.gitkeep`
+- **What:** Empty placeholder files in `services/gateway-api`, `pipeline-worker`, `ml-service` and `notification-service`.
+- **Why:** Git doesn't track empty folders. The placeholders make the planned service layout visible now, and each one goes away once its service has real files.
+
+### `services/mock-bank/pyproject.toml`, `.python-version`, `uv.lock`
+- **What:** The mock bank's own uv project (Python 3.12). Dependencies: FastAPI, uvicorn, psycopg 3 + psycopg-pool, Pydantic, Faker, python-dotenv. Dev only: pytest, httpx.
+- **Run:** `cd services/mock-bank && uv run pytest`.
+
+### `services/mock-bank/sql/schema.sql`
+- **What:** The four tables `customers`, `accounts`, `loans` and `transactions` (channels UPI, ATM, CARD, LOAN_EMI, FEE), with foreign keys, CHECK constraints and an index on `(account_id, created_at)`.
+- **Why:** This is the stand-in for a bank's core-banking records, which the Verify step will later check complaints against. It lives in its own Postgres schema, `bank`, so it stays separate from `public.cfpb_complaints` in the same database.
+- **Key concepts:**
+  - *Postgres schema:* a namespace inside one database. `bank.transactions` and `public.transactions` could both exist. The file uses unqualified table names, and the seed script picks the target with `SET LOCAL search_path`, which lets the tests build an identical `bank_test` schema.
+  - *Money as `NUMERIC(14,2)`:* exact decimal arithmetic. A float can't store 0.1 exactly, which is unacceptable for rupees.
+  - *CHECK constraints:* the database itself rejects bad data, e.g. `amount > 0`, or an EMI row without a `loan_id`.
+
+### `services/mock-bank/seed.py`
+- **What:** Generates 200 customers, 304 accounts, 60 loans and exactly 5,000 transactions with `Faker("en_IN")`, then drops and reloads the `bank` schema in one transaction using `COPY`.
+- **Why:** Stage 2 needs realistic, reproducible bank data. Later the "planted mistakes" (failed UPI with a pending refund, etc.) will be added on top of it.
+- **Run:** `docker compose exec mock-bank python seed.py`, or locally `uv run python seed.py`.
+- **Key concepts:**
+  - *Determinism:* Faker and `random.Random` are both seeded with 42, and every date comes from a fixed range (transactions run from 1 Dec 2025 to 28 Nov 2026), never from "today". The same seed always gives byte-identical data, and a test proves it.
+  - *Generate, then load:* building the data in memory as pure Python objects, separately from the database code, means the data rules can be tested without a database.
+  - *EMI formula:* `P·r·(1+r)^n / ((1+r)^n − 1)`, where r is the monthly rate. It's computed with `Decimal` in Python and rounded half-up to paise (per the project rule that money maths stays in Python).
+  - *Fictional identifiers:* emails use `example.com`, the IFSC prefix `RIQB0` is not a real bank's, and PANs only follow the format. None of it is real data.
+
+### `services/mock-bank/app/config.py`, `app/db.py`, `app/models.py`, `app/main.py`
+- **What:** The FastAPI service. `config` reads `DATABASE_URL` and `BANK_SCHEMA` from the environment. `db` builds a psycopg connection pool. `models` defines the Pydantic response shapes. `main` exposes `GET /health`, `/customers/{id}` (with accounts and loans), `/accounts/{id}/transactions` (newest first, `limit`/`offset`) and `/transactions/{ref}`.
+- **Why:** The pipeline will fetch account and transaction data over HTTP, the same way it would call a real bank's read-only connector.
+- **Key concepts:**
+  - *Read-only in depth:* only GET routes exist, and every pooled connection runs `SET default_transaction_read_only = on`, so Postgres refuses writes even if a bug tried one. A test checks that an `UPDATE` raises `ReadOnlySqlTransaction`.
+  - *App factory (`create_app(settings)`):* tests can build the app against `bank_test` without touching environment variables.
+  - *Lifespan:* the pool opens when the app starts and closes when it stops, instead of on import.
+  - *Decimal to JSON string:* amounts are sent as `"78950.10"`, not as a float, so no precision is lost on the wire. Timestamps come back in IST (`+05:30`).
+  - *Validation for free:* `limit` must be 1 to 500, otherwise FastAPI returns 422. Unknown ids return 404.
+
+### `services/mock-bank/tests/`
+- **What:** `test_seed.py` checks determinism, counts, channels, the date window, ref format, EMI-to-loan links, Indian phone and PAN formats, and the EMI formula against independently computed values. `test_api.py` seeds a throwaway `bank_test` schema and tests all four endpoints, 404s, 422s, pagination, the GET-only rule and read-only sessions. `conftest.py` holds the shared fixtures.
+- **Gotcha caught:** an EMI expected value I first wrote from memory was wrong (₹21,695.53 vs ₹21,695.58). An independent float calculation confirmed the code was right.
+
+### `services/mock-bank/Dockerfile`, `.dockerignore`, `docker-compose.yml` (mock-bank service)
+- **What:** A `python:3.12-slim` image with a pinned uv binary. `uv sync --frozen --no-dev` installs exactly what's in `uv.lock`, and the container runs as a non-root user with an HTTP healthcheck. Compose starts it after `db` is healthy and publishes it on `127.0.0.1:8001`.
+- **Key concepts:**
+  - *Layer caching:* dependency files are copied and installed before the code, so a code change doesn't reinstall packages.
+  - *Service DNS:* inside compose the DB host is `db`, not `localhost`, so compose builds its own `DATABASE_URL` from the `POSTGRES_*` variables.
+
+### Interview prep: mock bank
+- **In one line:** a read-only FastAPI service over a deterministic, Faker-generated Indian core-banking dataset (200 customers, 5,000 UPI/ATM/card/EMI/fee transactions), in its own Postgres schema, containerised and tested.
+- **Q: Why a mock bank?** No fresher gets real banking data. A seeded mock gives realistic shapes and, later, planted errors with a known answer key, so the Verify step's accuracy can actually be measured.
+- **Q: How do you guarantee it's read-only?** In two layers: no write routes, and the database session itself is read-only, so a write raises an error in Postgres. In a real bank you'd also use a DB role with only SELECT grants.
+- **Q: How are tests isolated from real data?** They seed a separate `bank_test` schema with the same generator, run against it, then drop it.
+- **Result:** 26 pytest tests pass, and all four endpoints return seeded data from the running container.

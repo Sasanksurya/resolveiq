@@ -39,6 +39,18 @@ cd pipelines && uv run pytest && uv run python ingest_cfpb.py
 
 Details and caveats: [docs/data_notes.md](docs/data_notes.md).
 
+## Mock bank (simulated data)
+
+`services/mock-bank` is a read-only FastAPI stand-in for a bank's core-banking system. **All customers, accounts, loans and transactions in it are fake**, generated with Faker (Indian locale, seed 42). No real customer data is used.
+
+```bash
+docker compose up -d --build mock-bank
+docker compose exec mock-bank python seed.py   # (re)builds schema "bank"
+curl http://127.0.0.1:8001/health
+```
+
+Endpoints: `GET /health`, `GET /customers/{id}`, `GET /accounts/{id}/transactions?limit=&offset=`, `GET /transactions/{ref}`. Interactive docs are at http://127.0.0.1:8001/docs. Tests: `cd services/mock-bank && uv run pytest`.
+
 ## Status
 
 Stage 1 (Foundation) is in progress.
