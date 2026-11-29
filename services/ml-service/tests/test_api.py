@@ -77,3 +77,27 @@ def test_real_registered_model_loads_and_scores() -> None:
                                     "LOANS_AND_ADVANCES", "CHARGES", "CREDIT_INFORMATION",
                                     "ATM_DEBIT_CARD", "FAIR_PRACTICES_CODE", "UNAUTHORISED_TXN",
                                     "REMITTANCES", "UNMAPPED"}
+
+
+class FakeReranker:
+    model_name = "fake-ce"
+
+    def score(self, query, passages):
+        return [float(sum(w in p for w in query.split())) for p in passages]
+
+
+def test_rerank_scores_each_passage_in_order() -> None:
+    app = create_app(LoadedClassifier(FakeProba(), "models:/fake/1", "1"), FakeEmbedder(), FakeReranker())
+    with TestClient(app) as c:
+        body = c.post("/rerank", json={"query": "upi failed", "passages": ["atm cash", "upi failed debit"]}).json()
+        assert c.post("/rerank", json={"query": "q", "passages": []}).status_code == 422
+    assert body == {"model": "fake-ce", "scores": [0.0, 2.0]}
+
+
+def test_real_cross_encoder_ranks_the_relevant_passage_first() -> None:
+    from ml_service.api import LazyReranker
+
+    scores = LazyReranker().score("UPI payment debited but beneficiary not credited",
+                                  ["ATM cash not dispensed, reverse within T+5 days",
+                                   "UPI: account debited but the beneficiary account is not credited"])
+    assert scores[1] > scores[0]

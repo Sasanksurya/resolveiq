@@ -2,6 +2,7 @@
 
 POST /classify  -> CFPB product, RBI category and a confidence from predict_proba
 POST /embed     -> MiniLM sentence vectors (normalised, so dot product = cosine)
+POST /rerank    -> cross-encoder relevance scores for (query, passage) pairs
 GET  /health
 
 The classifier is the registered MLflow model (TF-IDF + logistic regression from
@@ -31,6 +32,8 @@ log = logging.getLogger(__name__)
 DEFAULT_MODEL_URI = "models:/resolveiq-complaint-classifier/latest"
 MAX_TEXT_CHARS = 20_000
 MAX_EMBED_BATCH = 64
+MAX_RERANK_PASSAGES = 50
+DEFAULT_RERANK_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 TOP_K = 3
 
 
@@ -103,6 +106,30 @@ class LazyEmbedder:
         return self._encoder.encode(list(texts))  # no cache name: nothing is written to disk
 
 
+class Reranker(Protocol):
+    model_name: str
+
+    def score(self, query: str, passages: Sequence[str]) -> list[float]: ...
+
+
+class LazyReranker:
+    """Cross-encoder, loaded on first /rerank call. Shares the process (and torch) with MiniLM."""
+
+    def __init__(self, model_name: str | None = None) -> None:
+        self.model_name = model_name or os.environ.get("RERANK_MODEL") or DEFAULT_RERANK_MODEL
+        self._model = None
+        self._lock = threading.Lock()
+
+    def score(self, query: str, passages: Sequence[str]) -> list[float]:
+        with self._lock:
+            if self._model is None:
+                from sentence_transformers import CrossEncoder
+
+                log.info("Loading reranker %s", self.model_name)
+                self._model = CrossEncoder(self.model_name, device="cpu")
+        return [float(s) for s in self._model.predict([(query, p) for p in passages])]
+
+
 # ---------- request / response models ----------
 
 
@@ -135,6 +162,16 @@ class EmbedResponse(BaseModel):
     vectors: list[list[float]]
 
 
+class RerankRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
+    passages: list[str] = Field(min_length=1, max_length=MAX_RERANK_PASSAGES)
+
+
+class RerankResponse(BaseModel):
+    model: str
+    scores: list[float]  # one per passage, same order; higher = more relevant
+
+
 class Health(BaseModel):
     status: str
     classifier: str
@@ -144,15 +181,17 @@ class Health(BaseModel):
 # ---------- app ----------
 
 
-def create_app(classifier: LoadedClassifier | None = None, embedder: Embedder | None = None) -> FastAPI:
+def create_app(classifier: LoadedClassifier | None = None, embedder: Embedder | None = None,
+               reranker: Reranker | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.classifier = classifier or load_classifier()
         app.state.embedder = embedder or LazyEmbedder()
+        app.state.reranker = reranker or LazyReranker()
         yield
 
     app = FastAPI(title="ResolveIQ ml-service", version="0.1.0", lifespan=lifespan,
-                  description="Complaint classifier and text embeddings. No customer data is stored.")
+                  description="Complaint classifier, text embeddings and reranking. No customer data is stored.")
 
     @app.get("/health", response_model=Health)
     def health(request: Request) -> Health:
@@ -177,6 +216,11 @@ def create_app(classifier: LoadedClassifier | None = None, embedder: Embedder | 
         emb: Embedder = request.app.state.embedder
         vectors = [[float(x) for x in row] for row in emb.encode(body.texts)]
         return EmbedResponse(model=emb.model_name, dim=len(vectors[0]), vectors=vectors)
+
+    @app.post("/rerank", response_model=RerankResponse)
+    def rerank(body: RerankRequest, request: Request) -> RerankResponse:
+        rr: Reranker = request.app.state.reranker
+        return RerankResponse(model=rr.model_name, scores=rr.score(body.query, body.passages))
 
     return app
 
