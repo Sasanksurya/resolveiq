@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import time
+from pathlib import Path
 from typing import Literal, Sequence
 
 from pydantic import BaseModel, ValidationError, create_model
@@ -75,23 +76,66 @@ class GroqZeroShot:
         )
         return reply.choices[0].message.content or ""
 
-    def predict(self, texts: Sequence[str]) -> list[str]:
+    def answer_all(self, ids: Sequence[int], texts: Sequence[str], cache: AnswerCache) -> bool:
+        """Ask about every complaint not yet in the cache. Returns True when all are answered.
+
+        Each answer is written to the cache as soon as it arrives, so a run
+        that stops (daily limit, crash, Ctrl-C) resumes where it left off.
+        A parsed-but-invalid reply is an answer (scored as wrong); a failed
+        call is not, so it is retried on the next run.
+        """
         from groq import APIStatusError
 
-        out: list[str] = []
-        for i, text in enumerate(texts):
+        todo = [(i, t) for i, t in zip(ids, texts) if i not in cache]
+        log.info("Groq zero-shot (%s): %d cached, %d to ask", self.model, len(ids) - len(todo), len(todo))
+        for n, (complaint_id, text) in enumerate(todo, start=1):
             try:
-                out.append(parse_answer(self._ask(text)))
+                cache.add(complaint_id, parse_answer(self._ask(text)))
             except APIStatusError as exc:
                 if exc.status_code in FATAL_STATUS:
                     raise RuntimeError(f"Groq rejected the request ({exc.status_code}); check "
                                        f"GROQ_API_KEY and GROQ_MODEL={self.model!r}") from exc
-                log.warning("Groq call %d failed: %s", i, exc)
-                out.append(INVALID)
-            except Exception as exc:  # network / timeout failures count as wrong, not fatal
-                log.warning("Groq call %d failed: %s", i, exc)
-                out.append(INVALID)
-            if (i + 1) % 100 == 0:
-                log.info("Groq zero-shot: %d/%d", i + 1, len(texts))
+                if is_daily_limit(exc):
+                    log.warning("Groq daily limit reached after %d new answers; rerun later to resume. %s",
+                                n - 1, exc)
+                    return False
+                log.warning("Groq call for complaint %s failed (will retry next run): %s", complaint_id, exc)
+            except Exception as exc:  # network / timeout: retry next run
+                log.warning("Groq call for complaint %s failed (will retry next run): %s", complaint_id, exc)
+            if n % 50 == 0:
+                log.info("Groq zero-shot: %d/%d new answers", n, len(todo))
             time.sleep(self.pause_s)
-        return out
+        return all(i in cache for i in ids)
+
+
+def is_daily_limit(exc: Exception) -> bool:
+    """True for Groq's tokens-per-day / requests-per-day 429s (per-minute ones pass with retries)."""
+    status = getattr(exc, "status_code", None)
+    text = str(exc).lower()
+    return status == 429 and ("per day" in text or "(tpd)" in text or "(rpd)" in text)
+
+
+class AnswerCache:
+    """Append-only JSONL of {complaint_id, product}, one file per model."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.answers: dict[int, str] = {}
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    row = json.loads(line)
+                    self.answers[int(row["complaint_id"])] = row["product"]
+
+    def __contains__(self, complaint_id: int) -> bool:
+        return int(complaint_id) in self.answers
+
+    def add(self, complaint_id: int, product: str) -> None:
+        self.answers[int(complaint_id)] = product
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"complaint_id": int(complaint_id), "product": product}) + "\n")
+
+    @classmethod
+    def for_model(cls, model: str, directory: Path) -> AnswerCache:
+        return cls(directory / f"{model.replace('/', '__')}.jsonl")
