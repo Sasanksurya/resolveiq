@@ -1,0 +1,56 @@
+# Learning Log
+
+A plain-English note for every new file: what it does, why it exists, and the key concepts behind it.
+
+---
+
+## 2026-11-29 · Stage 1: repo skeleton
+
+### `.gitignore`
+- **What:** Tells git which files never to track.
+- **Why:** Keeps secrets (`.env`), bulky or generated files (`node_modules/`, `.venv/`, `__pycache__/`), raw datasets (`data/raw/`) and trained model files out of GitHub.
+- **Key concepts:**
+  - Patterns match anywhere in the repo unless they start with `/`. So `/models/` ignores only the top-level folder, and code folders such as `app/models/` stay tracked.
+  - `!.env.example` re-includes a file that an earlier rule (`.env.*`) excluded.
+
+### `.env.example`
+- **What:** A template listing every environment variable the project uses, with empty values.
+- **Why:** New contributors (and future you) can see what config is needed without seeing real secrets. The rule: every new variable gets added here.
+- **Key concepts:**
+  - Config lives in environment variables, not code (the "12-factor app" idea).
+  - `.env` holds the real values and is git-ignored. `.env.example` is committed.
+
+### `.env` (local only, not committed)
+- **What:** Your real local values. For now that's just the Postgres user, a random password, the DB name and port, plus `NOTIFY_MODE=console`.
+- **Why:** docker compose reads `.env` automatically and substitutes `${VARS}` in `docker-compose.yml`.
+- **Key concepts:** `DATABASE_URL` format is `postgresql://user:password@host:port/dbname`.
+
+### `docker-compose.yml`
+- **What:** Defines the local stack. For now it's one service, `db`, running Postgres 17 with the pgvector extension.
+- **Why:** One command (`docker compose up -d`) gives everyone the same database, with no local Postgres install.
+- **Key concepts:**
+  - **Image** `pgvector/pgvector:pg17`: the official pgvector build on top of Postgres 17.
+  - **Named volume** `pgdata`: data survives `docker compose down` and is removed only with `down -v`.
+  - **`${VAR:?msg}`**: compose fails loudly if the variable is missing from `.env`.
+  - **`127.0.0.1:` port binding**: the DB is reachable only from this machine.
+  - **Healthcheck** (`pg_isready`): Docker knows when Postgres is actually ready, not just started. `$$` escapes `$` so the variable is expanded inside the container.
+
+### `README.md`
+- **What:** The project's front page on GitHub, with a short pitch and quick start.
+- **Why:** Recruiters and reviewers read this first, and the plan requires setup in one `docker compose up`.
+
+### `docs/LEARNING_LOG.md`
+- **What:** This file.
+- **Why:** It builds understanding as the project grows, and it's useful for interview prep.
+
+### pgvector, briefly
+- An extension that adds a `vector(n)` column type and distance operators to Postgres: `<->` for L2 distance, `<=>` for cosine distance and `<#>` for negative inner product.
+- `CREATE EXTENSION vector;` turns it on per database.
+- Later stages store sentence-transformer embeddings in it for retrieval (RAG).
+
+### Interview prep: Stage 1 skeleton
+- **Why Docker for the DB?** It gives the same Postgres version and extensions on every machine and in CI with one command. It's also disposable, and there's no local install to drift.
+- **Why pgvector instead of a separate vector DB?** Complaints, customers and embeddings live in one database, so we get SQL joins, transactions, backups and filters in a single query, at zero cost. A dedicated vector DB only pays off at very large scale.
+- **How are secrets kept safe?** Real values live only in a git-ignored `.env`, `.env.example` documents the names, the DB port binds to localhost, and the password is random. Later: GitHub Actions secrets and Kubernetes Secrets.
+- **Container vs image vs volume:** An image is the read-only template, a container is a running instance of it, and a volume is storage that outlives the container. That's why `down` keeps the data and `down -v` deletes it.
+- **Gate passed:** `CREATE EXTENSION vector` succeeded (pgvector 0.8.7 on Postgres 17.12), and an L2 nearest-neighbour query returned the expected order.
