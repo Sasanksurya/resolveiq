@@ -52,3 +52,7 @@ mlartifacts/
 *.swp
 .DS_Store
 Thumbs.db
+
+# ---------- Evaluation (eval/) ----------
+# Run outputs; the scorecard that matters is recorded in eval/baseline.json and the stage docs.
+eval/reports/
