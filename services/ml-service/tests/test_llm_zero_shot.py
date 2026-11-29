@@ -56,6 +56,30 @@ def test_cache_round_trips_and_names_file_per_model(tmp_path) -> None:
     assert 7 in reloaded and reloaded.answers == {7: "Mortgage"}
 
 
+def test_cache_keeps_token_counts_and_reads_old_rows_without_them(tmp_path) -> None:
+    cache = AnswerCache(tmp_path / "c.jsonl")
+    cache.path.write_text('{"complaint_id": 1, "product": "Mortgage"}\n')  # row from before tokens were kept
+    cache = AnswerCache(cache.path)
+    cache.add(2, "Credit card", tokens=410)
+    reloaded = AnswerCache(cache.path)
+    assert reloaded.answers == {1: "Mortgage", 2: "Credit card"}
+    assert reloaded.tokens == {2: 410}
+
+
+def test_answer_all_stores_the_tokens_of_each_reply(tmp_path) -> None:
+    z = _model(['{"product": "Mortgage"}'])
+    original = z._ask
+
+    def ask(text: str) -> str:
+        z.last_tokens = 377
+        return original(text)
+
+    z._ask = ask  # type: ignore[method-assign]
+    cache = AnswerCache(tmp_path / "c.jsonl")
+    assert z.answer_all([5], ["text"], cache)
+    assert AnswerCache(cache.path).tokens == {5: 377}
+
+
 def test_answers_are_cached_and_not_asked_again(tmp_path) -> None:
     cache = AnswerCache(tmp_path / "c.jsonl")
     cache.add(1, "Mortgage")
