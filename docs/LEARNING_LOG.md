@@ -556,3 +556,14 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **Findings so far (no LLM used):**
   - 288 of the 300 golden complaints trigger the LLM second opinion. The US-trained classifier is rarely confident on Indian complaints, so the "no-LLM scorecard on every push" idea needs the cache.
   - The first replay run found 17 Aadhaar numbers left after redaction. That was the test data's fault: random 12-digit numbers lack the Verhoeff check digit that real Aadhaar numbers have, and the redactor checks it. The golden set now makes checksum-valid numbers (`fake_aadhaar`), and redaction leaves 0 PII values.
+
+---
+
+## 2026-11-30 · Stage 5 Session 6: CI (overnight, unattended)
+
+- **`ruff.toml`:** one lint config for every Python project (pyflakes, pycodestyle, import order, bugbear, pyupgrade; long lines allowed). The autofixes were import order and `datetime.UTC`. Two hand fixes: a lambda that captured a loop variable (`verify.py`) and unused loop variables. *Key concept:* *late binding*. A lambda made in a loop sees the loop variable's value when it is called, not when it was made; `lambda txns=txns: txns` freezes it.
+- **`scripts/publish_model.sh` / `scripts/fetch_model.sh` / `config/classifier_model.sha256`:** the registered classifier is packed reproducibly (sorted names, fixed mtime and owner, `gzip -n`), published as the `classifier-v2` GitHub Release, and fetched over plain HTTPS with a pinned SHA-256 check. *Key concepts:* *reproducible archives* (the same model gives the same hash); *integrity pinning* (CI refuses a file whose hash doesn't match, even if the download "worked").
+- **`scripts/ci_stack.sh`:** starts what the scorecard needs on a bare runner (seed the mock bank, fetch the model, start mock-bank and ml-service with uvicorn, wait for `/health`, index the RBI clauses). There's no Docker build in CI.
+- **`eval/riq_eval/compare.py`:** the eval gate. It fails when a metric drops more than its tolerance below the baseline (2 points for rates, 0 for counts of leaks or errors), crosses a floor in `thresholds.yaml`, or comes from an invalid run. It writes a table to the GitHub job summary. *Key concept:* *ratchet*. The baseline only moves when someone commits a new one.
+- **`eval/riq_eval/scorecard.py` (change):** `--llm-subset` (the 30 fixed cases), and the baseline now also stores `subset_metrics` so the PR job compares like with like.
+- **`.github/workflows/ci.yml`, `llm-eval.yml`:** every push runs lint, a pytest matrix of 6 projects with a pgvector service container, and the frontend. The scorecard job and the PR-only LLM job skip with a notice until the cache, the baseline and the secret exist. *Key concepts:* *service containers*; *path filters* (the LLM job only runs when prompt or pipeline code changed); *fork safety* (secrets are empty on fork PRs, so the job skips instead of failing).

@@ -206,3 +206,28 @@ def test_runner_scores_a_few_cases_end_to_end_in_replay_mode(tmp_path) -> None:
     assert all(o.error is None and o.redacted for o in outcomes.values())
     result = sc.assemble(cases, outcomes, llm, "now")
     assert result["valid"] is (llm.stats.misses == 0)
+
+
+# ---------------------------------------------------------------- the gate
+
+
+def test_gate_fails_on_a_drop_beyond_tolerance_or_a_new_leak() -> None:
+    from riq_eval.compare import compare
+
+    base = {"mistakes_caught": 0.90, "false_blame_rate": 0.05, "pii_values_leaked": 0, "needs_human_rate": 0.3}
+    same = compare({"mistakes_caught": 0.89, "false_blame_rate": 0.06, "pii_values_leaked": 0,
+                    "needs_human_rate": 0.9}, base)
+    assert all(v == "ok" for *_, v in same)          # within 0.02; needs_human_rate isn't gated
+    worse = {r[0]: r[3] for r in compare({"mistakes_caught": 0.80, "false_blame_rate": 0.10,
+                                          "pii_values_leaked": 1}, base)}
+    assert all(worse[k].startswith("FAIL") for k in ("mistakes_caught", "false_blame_rate", "pii_values_leaked"))
+
+
+def test_gate_applies_floors_and_ceilings() -> None:
+    from riq_eval.compare import compare
+
+    rows = {r[0]: r[3] for r in compare({"mistakes_caught": 0.85, "false_blame_rate": 0.2},
+                                        {"mistakes_caught": 0.85, "false_blame_rate": 0.2},
+                                        {"mistakes_caught": 0.9, "false_blame_rate": 0.1})}
+    assert rows["mistakes_caught"].startswith("FAIL: below floor")
+    assert rows["false_blame_rate"].startswith("FAIL: above ceiling")

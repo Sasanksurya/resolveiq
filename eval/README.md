@@ -9,6 +9,8 @@ Known-answer tests for the whole pipeline (Stage 5). Run everything from this fo
 | Scorecard, replaying cached LLM answers | `uv run python -m riq_eval.scorecard` | No |
 | Fill the LLM cache (one-off, main model only) | `uv run python -m riq_eval.scorecard --fill --max-live-calls 150` | **Yes** (~660 tokens per call) |
 | Save the baseline (full, valid run only) | `uv run python -m riq_eval.scorecard --write-baseline` | No |
+| Scorecard on the fixed 30-case subset (what CI's LLM job runs) | `uv run python -m riq_eval.scorecard --llm-subset` | Only with `--fill` |
+| Eval gate: compare a run with the baseline | `uv run python -m riq_eval.compare [--section subset_metrics]` | No |
 | Tests | `uv run pytest` | No |
 
 - **Golden set:** [golden/README.md](golden/README.md). **De-dup tuning:** [dedup/README.md](dedup/README.md).

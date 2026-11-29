@@ -1,0 +1,82 @@
+# The 30-case live LLM check, only on pull requests that change prompts or pipeline
+# code. Cached answers replay for free; a changed prompt misses the cache and is
+# answered live by the main Groq model (at most 60 calls). Skips cleanly when the
+# GROQ_API_KEY secret or the baseline is missing (e.g. pull requests from forks).
+name: llm-eval
+
+on:
+  pull_request:
+    paths:
+      - services/pipeline-worker/riq_pipeline/**
+      - eval/riq_eval/**
+      - config/category_map.yaml
+      - config/rbi_clauses.yaml
+
+permissions:
+  contents: read
+
+env:
+  UV_PYTHON: "3.12"
+  DATABASE_URL: postgresql://postgres:postgres@localhost:5432/resolveiq
+  MOCK_BANK_DB_USER: riq_bank_api_ci
+  MOCK_BANK_DB_PASSWORD: ci-only-not-a-secret
+  TEST_CUSTOMER_EMAIL: test.customer@example.com
+  TEST_CUSTOMER_PHONE: "+919000000000"
+  MOCK_BANK_URL: http://127.0.0.1:8001
+  ML_SERVICE_URL: http://127.0.0.1:8002
+  VERIFY_AS_OF_DATE: "2026-11-28"
+
+jobs:
+  llm-subset:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: resolveiq
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Key and baseline present?
+        id: ready
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          if [ -n "$GROQ_API_KEY" ] && [ -f eval/baseline.json ] && grep -q '"subset_metrics": {' eval/baseline.json; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::LLM eval skipped: needs the GROQ_API_KEY secret and eval/baseline.json with subset_metrics."
+          fi
+      - uses: astral-sh/setup-uv@v6
+        if: steps.ready.outputs.run == 'true'
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+      - uses: actions/cache@v4
+        if: steps.ready.outputs.run == 'true'
+        with:
+          path: ~/.cache/huggingface
+          key: hf-models-minilm-crossencoder-v1
+      - name: Start the stack
+        if: steps.ready.outputs.run == 'true'
+        run: scripts/ci_stack.sh
+      - name: Scorecard on the 30-case llm_subset (cache first, live main model on a miss)
+        if: steps.ready.outputs.run == 'true'
+        working-directory: eval
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: uv run python -m riq_eval.scorecard --llm-subset --fill --max-live-calls 60 || true
+      - name: Eval gate (subset)
+        if: steps.ready.outputs.run == 'true'
+        working-directory: eval
+        run: uv run python -m riq_eval.compare --section subset_metrics
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.ready.outputs.run == 'true'
+        with:
+          name: llm-scorecard
+          path: eval/reports/

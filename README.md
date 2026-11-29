@@ -158,6 +158,13 @@ scripts/stage4_gate.sh down && docker compose up -d
 
 The first command stops the normal stack without `-v`, so its data stays. The last one deletes the gate stack and brings the normal one back.
 
+## CI (Stage 5)
+
+GitHub Actions (`.github/workflows/`):
+- **`ci.yml`** runs on every push: ruff, pytest for every Python project (against a pgvector Postgres service), and frontend `npm ci`, test and build. Its scorecard job replays the committed LLM cache through the real pipeline and fails on any drop against `eval/baseline.json`. It skips until the cache and the baseline are committed.
+- **`llm-eval.yml`** runs only on pull requests that change pipeline or prompt code. It scores the 30-case subset, calling the main Groq model only for cache misses. It needs the `GROQ_API_KEY` repo secret and skips without it.
+- The classifier comes from the [`classifier-v2` release](https://github.com/Sasanksurya/resolveiq/releases/tag/classifier-v2). `scripts/fetch_model.sh` downloads it and checks its SHA-256 against `config/classifier_model.sha256`.
+
 ## Status
 
 Stage 4 (agent, Verify and analyst console MVP) passed its gate locally on 29 Nov 2026: see "Gate result" in `docs/stages/stage-4.md`. Deployment and the LinkedIn post are follow-ups.

@@ -389,11 +389,14 @@ def run_all(cases: list[GoldenCase], runner: Runner, progress=print) -> tuple[di
 
 def assemble(cases: list[GoldenCase], outcomes: dict[str, Outcome], llm, run_at: str) -> dict:
     stats = llm.stats
+    done = [c for c in cases if c.id in outcomes]
+    subset = [c for c in done if c.llm_subset]
     return {
         "run_at": run_at, "cases": len(outcomes), "valid": stats.misses == 0 and len(outcomes) == len(cases),
         "cache": {"hits": stats.hits, "misses": stats.misses, "live_calls": stats.live_calls,
                   "refused": dict(stats.refused)},
-        "metrics": score([c for c in cases if c.id in outcomes], outcomes),
+        "metrics": score(done, outcomes),
+        "subset_metrics": score(subset, {c.id: outcomes[c.id] for c in subset}) if subset else None,
         "by_group": by_group([c for c in cases if c.id in outcomes], outcomes),
         "human_reasons": human_reason_counts(outcomes),
         "errors": {o.id: o.error for o in outcomes.values() if o.error},
@@ -405,13 +408,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fill", action="store_true", help="call the main Groq model for cache misses")
     parser.add_argument("--max-live-calls", type=int, help="stop after this many live calls (with --fill)")
     parser.add_argument("--limit", type=int, help="only the first N golden cases (quick check)")
+    parser.add_argument("--llm-subset", action="store_true", help="only the fixed 30-case llm_subset (CI)")
     parser.add_argument("--write-baseline", action="store_true", help="save metrics as eval/baseline.json")
     args = parser.parse_args(argv)
 
     import logging
     logging.basicConfig(level=logging.WARNING)
     host_env()
-    cases = read_golden()[: args.limit] if args.limit else read_golden()
+    cases = read_golden()
+    if args.llm_subset:
+        cases = [c for c in cases if c.llm_subset]
+    if args.limit:
+        cases = cases[: args.limit]
     llm = build_llm(args.fill, args.max_live_calls)
     runner = Runner(llm)
     from datetime import datetime
@@ -438,10 +446,11 @@ def main(argv: list[str] | None = None) -> int:
     if stopped:
         print(f"STOPPED: {stopped}. Rerun later; cached answers are kept.")
     if args.write_baseline:
-        if not result["valid"] or args.limit:
+        if not result["valid"] or args.limit or args.llm_subset:
             print("Not writing a baseline: only a full, valid run (no cache misses) can be the baseline.")
             return 1
-        BASELINE_PATH.write_text(json.dumps({"run_at": run_at, "metrics": result["metrics"]}, indent=2) + "\n",
+        BASELINE_PATH.write_text(json.dumps({"run_at": run_at, "metrics": result["metrics"],
+                                             "subset_metrics": result["subset_metrics"]}, indent=2) + "\n",
                                  encoding="utf-8")
         print(f"baseline written to {BASELINE_PATH}")
     return 0 if result["valid"] else 2
