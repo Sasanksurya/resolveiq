@@ -4,9 +4,14 @@ version = "0.1.0"
 description = "ResolveIQ complaint pipeline: verify, money maths and (later) the LangGraph flow"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "en-core-web-sm",
+    "groq>=1.7.0",
     "httpx>=0.29.0",
+    "presidio-analyzer>=2.2.366",
     "pydantic>=2.14.4",
     "python-dotenv>=1.2.4",
+    "pyyaml>=6.0.4",
+    "spacy>=3.8.18",
 ]
 
 [build-system]
@@ -18,7 +23,13 @@ packages = ["riq_pipeline"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["integration: needs the running db and mock-bank (docker compose up -d)"]
+markers = [
+    "integration: needs the running db and mock-bank (docker compose up -d)",
+    "live: makes a real Groq call (only with RUN_LIVE_LLM=1)",
+]
+
+[tool.uv.sources]
+en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
 
 [dependency-groups]
 dev = [
