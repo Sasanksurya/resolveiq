@@ -1,0 +1,19 @@
+                                   product                                    | answered | not_timely | timely_pct 
+------------------------------------------------------------------------------+----------+------------+------------
+ ALL PRODUCTS                                                                 |   100000 |        573 |      99.43
+ Debt or credit management                                                    |      119 |         19 |      84.03
+ Student loan                                                                 |     1159 |         88 |      92.41
+ Payday loan, title loan, personal loan, or advance loan                      |      545 |         28 |      94.86
+ Payday loan, title loan, or personal loan                                    |      245 |         12 |      95.10
+ Prepaid card                                                                 |      360 |         15 |      95.83
+ Money transfer, virtual currency, or money service                           |     1432 |         29 |      97.97
+ Debt collection                                                              |     8161 |        163 |      98.00
+ Vehicle loan or lease                                                        |     1204 |         14 |      98.84
+ Mortgage                                                                     |     2026 |         20 |      99.01
+ Credit card or prepaid card                                                  |     1791 |         16 |      99.11
+ Checking or savings account                                                  |     4552 |         38 |      99.17
+ Credit reporting, credit repair services, or other personal consumer reports |    19187 |         45 |      99.77
+ Credit card                                                                  |     3694 |          8 |      99.78
+ Credit reporting or other personal consumer reports                          |    55525 |         78 |      99.86
+(15 rows)
+

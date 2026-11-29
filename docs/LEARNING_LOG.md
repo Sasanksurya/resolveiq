@@ -86,3 +86,18 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **Q: How is the sample reproducible?** Each row gets a random-looking number from hashing its complaint ID with a seed, and we keep the 100k smallest. The same IDs and seed always give the same sample, however the file is split into batches. A test caught that pandas ignores the seed for integer columns, so IDs are hashed as text.
 - **Q: The official source dropped the data you needed. What did you do?** I verified it (the 15-column CSV, the 14 Aug 2026 press release, Release 24), compared the available snapshots by measuring them, picked the newest one, pinned it to a commit for reproducibility, and documented the source and its limits in `docs/data_notes.md`.
 - **Gate passed:** `SELECT count(*) FROM cfpb_complaints` returns 100000, and 26 pytest tests pass.
+
+### `sql/analysis/01_*.sql` … `10_*.sql`, `sql/analysis/run_all.sh`, `sql/analysis/output/`
+- **What:** Ten exploratory SQL queries on `cfpb_complaints`: top products, top issues per product, monthly trend, company response shares, timely-response rate, narrative length, top companies, states, submission channel, and product names that changed over time. `run_all.sh` runs them all inside the `resolveiq-db` container and saves each result to `output/`. The findings are written up in `docs/data_notes.md`.
+- **Why:** You need to know the data before you model it. These queries surfaced class imbalance (credit reporting is 75%), a product renaming on 2023-08-25 that Stage 3 must normalise, an incomplete Nov–Dec 2024, and a column with no information in it (`submitted_via` is 100% Web).
+- **Run:** `sql/analysis/run_all.sh` (the DB must be up: `docker compose up -d`).
+- **Key concepts:**
+  - *Window functions:* `sum(count(*)) OVER ()` gives a percentage of the total without a second query. `row_number() OVER (PARTITION BY product ORDER BY …)` picks the top N per group (Q2). `lag()` compares each month with the one before it (Q3).
+  - *Percentiles:* `percentile_disc(0.5) WITHIN GROUP (ORDER BY …)` gives the median. With skewed data like text length, the median and p90 say more than the mean.
+  - *`FILTER (WHERE …)`:* conditional counts in a single pass, e.g. counting not-timely responses next to the total.
+  - *`ON_ERROR_STOP=1`:* makes psql exit non-zero on the first SQL error, so the script fails loudly instead of printing errors and carrying on.
+
+### Interview prep: Stage 1 SQL analysis
+- **Q: What did EDA change in your plan?** Three things. Product labels have to be mapped old-to-new using `(product, sub_product)`, because two old products split in two. The classifier needs class weighting or stratified sampling because of the 75% credit-reporting share. Spike detection must ignore the incomplete last two months.
+- **Q: How did you find the renamed products?** For each product I compared its first and last date seen. Three stopped on 2023-08-24 and five started on 2023-08-25. Joining on sub-product names gave the mapping, with no guessing.
+- **Gate passed:** all 10 queries run through `run_all.sh`, and `docker compose up -d` plus `SELECT count(*) FROM cfpb_complaints` returns 100000.

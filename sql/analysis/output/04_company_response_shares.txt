@@ -1,0 +1,10 @@
+        company_response         | complaints | pct_of_total 
+---------------------------------+------------+--------------
+ Closed with explanation         |      55680 |        55.68
+ Closed with non-monetary relief |      40654 |        40.65
+ Closed with monetary relief     |       1973 |         1.97
+ In progress                     |       1568 |         1.57
+ Untimely response               |        123 |         0.12
+ (blank)                         |          2 |         0.00
+(6 rows)
+

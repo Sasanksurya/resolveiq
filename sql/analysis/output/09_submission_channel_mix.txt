@@ -1,0 +1,5 @@
+ submitted_via | complaints | pct_of_total 
+---------------+------------+--------------
+ Web           |     100000 |       100.00
+(1 row)
+

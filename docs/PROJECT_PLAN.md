@@ -357,8 +357,8 @@ Build in 10 stages, with no calendar weeks. The moment a stage passes its gate c
 **Stage 1 — Foundation**
 
 - [ ] GitHub repo with a folder per service; `.env` in `.gitignore`; CLAUDE.md and the plan in `docs/`
-- [ ] Postgres + pgvector in Docker; CFPB complaints loaded
-- [ ] 10 SQL analysis queries with findings written up
+- [x] Postgres + pgvector in Docker; CFPB complaints loaded
+- [x] 10 SQL analysis queries with findings written up
 
 *Gate:* `docker compose up` works and the complaint table is queryable.
 

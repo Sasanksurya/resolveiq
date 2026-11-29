@@ -1,0 +1,36 @@
+                                   product                                    | first_seen | last_seen  | complaints |   status   
+------------------------------------------------------------------------------+------------+------------+------------+------------
+ Checking or savings account                                                  | 2023-01-02 | 2024-12-20 |       4552 | continuous
+ Debt collection                                                              | 2023-01-02 | 2024-12-23 |       8161 | continuous
+ Mortgage                                                                     | 2023-01-02 | 2024-12-22 |       2026 | continuous
+ Vehicle loan or lease                                                        | 2023-01-02 | 2024-12-20 |       1204 | continuous
+ Money transfer, virtual currency, or money service                           | 2023-01-03 | 2024-12-19 |       1432 | continuous
+ Student loan                                                                 | 2023-01-03 | 2024-11-30 |       1159 | continuous
+ Credit card                                                                  | 2023-08-25 | 2024-12-23 |       3694 | new
+ Credit reporting or other personal consumer reports                          | 2023-08-25 | 2024-12-23 |      55525 | new
+ Debt or credit management                                                    | 2023-08-26 | 2024-12-06 |        119 | new
+ Payday loan, title loan, personal loan, or advance loan                      | 2023-08-28 | 2024-12-16 |        545 | new
+ Prepaid card                                                                 | 2023-08-29 | 2024-12-17 |        360 | new
+ Credit card or prepaid card                                                  | 2023-01-02 | 2023-08-24 |       1791 | retired
+ Credit reporting, credit repair services, or other personal consumer reports | 2023-01-02 | 2023-08-24 |      19187 | retired
+ Payday loan, title loan, or personal loan                                    | 2023-01-03 | 2023-08-23 |        245 | retired
+(14 rows)
+
+                                 old_product                                  |                sub_product                 | old_rows |                       new_product                       | new_rows 
+------------------------------------------------------------------------------+--------------------------------------------+----------+---------------------------------------------------------+----------
+ Credit card or prepaid card                                                  | General-purpose credit card or charge card |     1461 | Credit card                                             |     3251
+ Credit card or prepaid card                                                  | Store credit card                          |      172 | Credit card                                             |      443
+ Credit card or prepaid card                                                  | General-purpose prepaid card               |       93 | Prepaid card                                            |      188
+ Credit card or prepaid card                                                  | Government benefit card                    |       32 | Prepaid card                                            |       86
+ Credit card or prepaid card                                                  | Gift card                                  |       18 | Prepaid card                                            |       61
+ Credit card or prepaid card                                                  | Payroll card                               |       15 | Prepaid card                                            |       24
+ Credit reporting, credit repair services, or other personal consumer reports | Credit reporting                           |    19019 | Credit reporting or other personal consumer reports     |    55166
+ Credit reporting, credit repair services, or other personal consumer reports | Other personal consumer report             |      119 | Credit reporting or other personal consumer reports     |      359
+ Credit reporting, credit repair services, or other personal consumer reports | Credit repair services                     |       49 | Debt or credit management                               |       49
+ Payday loan, title loan, or personal loan                                    | Installment loan                           |      125 | Payday loan, title loan, personal loan, or advance loan |      265
+ Payday loan, title loan, or personal loan                                    | Personal line of credit                    |       53 | Payday loan, title loan, personal loan, or advance loan |      120
+ Payday loan, title loan, or personal loan                                    | Payday loan                                |       36 | Payday loan, title loan, personal loan, or advance loan |       83
+ Payday loan, title loan, or personal loan                                    | Title loan                                 |       28 | Payday loan, title loan, personal loan, or advance loan |       54
+ Payday loan, title loan, or personal loan                                    | Pawn loan                                  |        3 | Payday loan, title loan, personal loan, or advance loan |        4
+(14 rows)
+

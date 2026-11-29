@@ -1,0 +1,19 @@
+                                   product                                    | complaints | min_chars | median_chars | mean_chars | p90_chars | max_chars 
+------------------------------------------------------------------------------+------------+-----------+--------------+------------+-----------+-----------
+ ALL PRODUCTS                                                                 |     100000 |        10 |          634 |        982 |      1984 |     32573
+ Mortgage                                                                     |       2026 |        24 |         1188 |       1726 |      3458 |     31128
+ Student loan                                                                 |       1159 |        43 |          920 |       1257 |      2507 |     12210
+ Money transfer, virtual currency, or money service                           |       1432 |        20 |          890 |       1337 |      2636 |     26144
+ Checking or savings account                                                  |       4552 |        17 |          859 |       1201 |      2473 |     28902
+ Vehicle loan or lease                                                        |       1204 |        24 |          827 |       1261 |      2638 |     20404
+ Credit card or prepaid card                                                  |       1791 |        29 |          765 |       1065 |      2355 |     11932
+ Payday loan, title loan, personal loan, or advance loan                      |        545 |        31 |          749 |       1154 |      2359 |     19829
+ Payday loan, title loan, or personal loan                                    |        245 |        22 |          701 |       1158 |      2694 |     12399
+ Prepaid card                                                                 |        360 |        47 |          682 |        934 |      1734 |      9987
+ Credit card                                                                  |       3694 |        16 |          670 |       1052 |      2271 |     32555
+ Credit reporting, credit repair services, or other personal consumer reports |      19187 |        12 |          642 |        970 |      1825 |     29020
+ Credit reporting or other personal consumer reports                          |      55525 |        10 |          596 |        930 |      1827 |     32573
+ Debt collection                                                              |       8161 |        11 |          531 |        850 |      1901 |     18748
+ Debt or credit management                                                    |        119 |        52 |          524 |        743 |      1701 |      2873
+(15 rows)
+

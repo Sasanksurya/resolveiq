@@ -1,0 +1,18 @@
+                                   product                                    | complaints | pct_of_total 
+------------------------------------------------------------------------------+------------+--------------
+ Credit reporting or other personal consumer reports                          |      55525 |        55.53
+ Credit reporting, credit repair services, or other personal consumer reports |      19187 |        19.19
+ Debt collection                                                              |       8161 |         8.16
+ Checking or savings account                                                  |       4552 |         4.55
+ Credit card                                                                  |       3694 |         3.69
+ Mortgage                                                                     |       2026 |         2.03
+ Credit card or prepaid card                                                  |       1791 |         1.79
+ Money transfer, virtual currency, or money service                           |       1432 |         1.43
+ Vehicle loan or lease                                                        |       1204 |         1.20
+ Student loan                                                                 |       1159 |         1.16
+ Payday loan, title loan, personal loan, or advance loan                      |        545 |         0.55
+ Prepaid card                                                                 |        360 |         0.36
+ Payday loan, title loan, or personal loan                                    |        245 |         0.25
+ Debt or credit management                                                    |        119 |         0.12
+(14 rows)
+
