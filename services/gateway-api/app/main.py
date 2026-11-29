@@ -60,8 +60,9 @@ def build_pipeline(settings: Settings, repo: CaseRepo, checkpointer) -> Pipeline
     from riq_pipeline.bank_client import BankClient
     from riq_pipeline.llm import LLMChain
     from riq_pipeline.ml_client import MLClient
+    from riq_pipeline.reliability import RetryingBank
 
-    return Pipeline(repo, BankClient.from_env(), MLClient.from_env(), LLMChain.from_env(), checkpointer)
+    return Pipeline(repo, RetryingBank(BankClient.from_env()), MLClient.from_env(), LLMChain.from_env(), checkpointer)
 
 
 def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline) -> FastAPI:

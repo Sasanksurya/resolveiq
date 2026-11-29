@@ -98,6 +98,23 @@ services:
     ports:
       - "127.0.0.1:${GATEWAY_PORT:-8000}:8000"
 
+  redis:
+    # Job queue for the pipeline (Stage 6). Append-only file so queued jobs survive a restart.
+    image: redis:7.4-alpine
+    container_name: resolveiq-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 volumes:
   pgdata:
   hf-cache:
+  redisdata:

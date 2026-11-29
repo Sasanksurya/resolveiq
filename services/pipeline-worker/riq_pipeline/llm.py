@@ -1,6 +1,8 @@
 """LLM calls: JSON mode, Pydantic validation, one retry per model, then a fallback chain.
 
 Chain: GROQ_MODEL -> GROQ_FALLBACK_MODEL -> (optional local Ollama) -> ManualReplyNeeded.
+In from_env() every model sits behind a circuit breaker (reliability.BreakerLLM), so a
+provider that keeps failing is skipped at once for LLM_BREAKER_RESET_S seconds.
 Each model gets a GROQ_TIMEOUT_S timeout (default 10 s) and one retry; when it
 still fails, the next model is tried. When every model fails, ManualReplyNeeded
 is raised and the case goes to a human ("needs manual reply").
@@ -171,7 +173,9 @@ class LLMChain:
         if os.environ.get("OLLAMA_ENABLED", "0") == "1":
             models.append(OllamaLLM(os.environ.get("OLLAMA_URL") or DEFAULT_OLLAMA_URL,
                                     os.environ.get("OLLAMA_MODEL") or DEFAULT_OLLAMA_MODEL, _timeout()))
-        return cls(models)
+        from riq_pipeline.reliability import BreakerLLM  # late import: reliability imports this module
+
+        return cls([BreakerLLM(m) for m in models])
 
     def ask[M: BaseModel](self, system: str, complaint: RedactedText, schema: type[M],
                           context: str = "") -> M:

@@ -15,6 +15,7 @@ dependencies = [
     "python-dotenv>=1.2.4",
     "pyyaml>=6.0.4",
     "rank-bm25>=0.2.2",
+    "redis>=5",
     "spacy>=3.8.18",
 ]
 
@@ -37,6 +38,7 @@ en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/dow
 
 [dependency-groups]
 dev = [
+    "fakeredis>=2.41.0",
     "pytest>=9.2.0",
     "respx>=0.23.1",
 ]
