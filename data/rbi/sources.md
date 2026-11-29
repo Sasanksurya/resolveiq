@@ -13,6 +13,12 @@ git-ignored, so only this list is committed. Links are to rbi.org.in.
 | 2 | Harmonisation of Turn Around Time (TAT) and customer compensation for failed transactions using authorised Payment Systems | RBI/2019-20/67, DPSS.CO.PD No.629/02.01.014/2019-20 | 20 Sept 2019 | `rbi_tat_compensation_failed_txns_2019.pdf` |
 | 3 | Customer Protection – Limiting Liability of Customers in Unauthorised Electronic Banking Transactions | RBI/2017-18/15, DBR.No.Leg.BC.78/09.07.005/2017-18 | 6 July 2017 | `rbi_customer_liability_unauthorised_txns_2017.pdf` |
 
+> **Clause text for retrieval (Stage 4):** `config/rbi_clauses.yaml` holds short
+> extracts. Docs 2 and 3 are verbatim from their HTML notification pages
+> (read 29 Nov 2026). The Ombudsman scheme's clauses are only in the PDF, so
+> those entries are paraphrases marked `verbatim: false`. Replace them with PDF
+> text once the PDFs are downloaded.
+
 ## 1. Integrated Ombudsman Scheme, 2021
 
 - Notification page: <https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=12192&Mode=0>

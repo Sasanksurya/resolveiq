@@ -79,6 +79,87 @@ Test set: 11,146 complaints. The weakest class is "Debt or credit management" (2
 cd services/ml-service && uv run python -m ml_service.llm_eval
 ```
 
+## Complaint pipeline and gateway API (Stage 4)
+
+`services/gateway-api` takes complaints from a bank's system and runs the LangGraph pipeline in `services/pipeline-worker` (`riq_pipeline`): redact → classify → de-duplicate → verify with the mock bank → retrieve the RBI clause → draft → wait for an analyst. Money, compensation and dates are computed in Python; the LLM only writes the words, and guardrails check every number. Only redacted text is ever stored.
+
+**One-time setup** (after `docker compose up -d db mock-bank` and seeding the mock bank):
+
+1. Add the Stage 4 variables to `.env` (see `.env.example`): `RIQ_APP_DB_USER`, `RIQ_APP_DB_PASSWORD`, `BANK_API_KEY`, `JWT_SECRET` (32+ characters), `ANALYST_USERNAME`, `ANALYST_PASSWORD_HASH`, `CLASSIFIER_MODEL_PATH`, `GROQ_API_KEY`. Make the password hash with the command below and wrap it in **single quotes** in `.env`, because it contains `$` signs.
+2. Create the schema, the app role and the checkpoint tables, then index the RBI clauses (ml-service must be running for the index step):
+
+```bash
+cd services/gateway-api && uv run python -m app.hash_password
+```
+
+```bash
+cd services/gateway-api && uv run python -m app.migrate
+```
+
+```bash
+docker compose up -d --build
+```
+
+```bash
+cd services/pipeline-worker && ML_SERVICE_URL=http://127.0.0.1:8002 uv run python -m riq_pipeline.index_rbi
+```
+
+**File the test customer's UPI complaint** (customer 201 in the seeded mock bank). Sending it again with the same `Idempotency-Key` returns the same case:
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/v1/complaints -H "X-API-Key: $BANK_API_KEY" -H "Idempotency-Key: demo-upi-0001" -H "Content-Type: application/json" -d '{"customer_id": 201, "txn_ref": "UPI684866618892", "text": "On 20 Nov 2026 I paid Rs 12,000 by UPI to freshmart.store@okaxis. The amount was debited from my account but the merchant says it was never received. Please reverse it."}'
+```
+
+**Log in and read or approve the case** (replace `RIQ-10001` with the id you got back):
+
+```bash
+TOKEN=$(curl -s -X POST http://127.0.0.1:8000/v1/auth/login -H "Content-Type: application/json" -d '{"username": "analyst", "password": "<your password>"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+```
+
+```bash
+curl -s http://127.0.0.1:8000/v1/cases/RIQ-10001 -H "Authorization: Bearer $TOKEN"
+```
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/v1/cases/RIQ-10001/approve -H "Authorization: Bearer $TOKEN"
+```
+
+OpenAPI docs: <http://127.0.0.1:8000/docs>. Ports (all bound to 127.0.0.1): gateway 8000, mock bank 8001, ml-service 8002.
+
+## Analyst console (Stage 4, Session 5)
+
+`frontend/` is a React + TypeScript console: log in, list cases (status, RBI category, urgency, age, RBI deadline), open a case (redacted complaint, classification, verified facts computed by code, retrieved clauses, editable draft, audit trail) and approve, edit or escalate. "File a complaint (customer view)" posts through the dev server, which adds the bank API key server-side; the browser never holds it.
+
+```bash
+cd frontend && npm install && npm test
+```
+
+```bash
+cd frontend && npm run dev
+```
+
+Then open <http://127.0.0.1:5173> (gateway on :8000 must be running). After a gateway API change, regenerate the types with `npm run api:types`. After `npm run build`, `npm run check:bundle` fails if any secret from `.env` is in `dist/`.
+
+## Stage 4 gate check
+
+`scripts/stage4_gate.sh` proves the MVP end to end on a fresh, throwaway copy of the stack (compose project `resolveiq-gate`, with its own database volume, so your normal stack's cases are safe). It seeds the mock bank, files the test UPI complaint through the API, and prints PASS/FAIL for idempotency, PII redaction, category, Verify, refund and compensation against the answer key, the draft's citation and amounts, approval and the audit trail, prompt injection, and the Groq fallback chain (by forcing each model to fail).
+
+```bash
+docker compose down
+```
+
+```bash
+scripts/stage4_gate.sh
+```
+
+```bash
+scripts/stage4_gate.sh down && docker compose up -d
+```
+
+The first command stops the normal stack without `-v`, so its data stays. The last one deletes the gate stack and brings the normal one back.
+
 ## Status
+
+Stage 4 (agent, Verify and analyst console MVP) passed its gate locally on 29 Nov 2026: see "Gate result" in `docs/stages/stage-4.md`. Deployment and the LinkedIn post are follow-ups.
 
 Stage 3 (classifier) is done for models (a) and (b); model (c), Groq zero-shot, resumes on its 500-row sample when the free-tier daily quota frees up. Duplicate-detection tuning (200 labelled pairs) is still open.

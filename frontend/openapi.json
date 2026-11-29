@@ -1,0 +1,1819 @@
+{
+  "components": {
+    "schemas": {
+      "AuditEntry": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          },
+          "after": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "before": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          }
+        },
+        "required": [
+          "actor",
+          "action",
+          "before",
+          "after",
+          "at"
+        ],
+        "title": "AuditEntry",
+        "type": "object"
+      },
+      "CaseDetail": {
+        "properties": {
+          "audit": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEntry"
+            },
+            "title": "Audit",
+            "type": "array"
+          },
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "classification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Classification"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "customer_id": {
+            "title": "Customer Id",
+            "type": "integer"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "dedup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DedupResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delay_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delay Days"
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "final_reply": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Reply"
+          },
+          "mistake_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mistake Type"
+          },
+          "needs_human_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Needs Human Reasons",
+            "type": "array"
+          },
+          "rbi_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rbi Category"
+          },
+          "rbi_deadline": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rbi Deadline"
+          },
+          "redacted_text": {
+            "title": "Redacted Text",
+            "type": "string"
+          },
+          "redaction_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Redaction Counts",
+            "type": "object"
+          },
+          "retrieval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Retrieval"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_client": {
+            "title": "Source Client",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "received",
+              "processing",
+              "awaiting_approval",
+              "needs_human",
+              "approved",
+              "edited_and_approved",
+              "escalated"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "txn_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Txn Ref"
+          },
+          "txn_refs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Txn Refs",
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "urgency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Urgency"
+          },
+          "verified": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VerifiedFacts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "case_id",
+          "customer_id",
+          "txn_ref",
+          "status",
+          "rbi_category",
+          "urgency",
+          "needs_human_reasons",
+          "created_at",
+          "updated_at",
+          "source_client",
+          "redacted_text",
+          "redaction_counts",
+          "txn_refs",
+          "classification",
+          "dedup",
+          "verified",
+          "retrieval",
+          "draft",
+          "final_reply",
+          "decided_by",
+          "decided_at",
+          "audit"
+        ],
+        "title": "CaseDetail",
+        "type": "object"
+      },
+      "CaseSummary": {
+        "properties": {
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "customer_id": {
+            "title": "Customer Id",
+            "type": "integer"
+          },
+          "delay_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delay Days"
+          },
+          "mistake_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mistake Type"
+          },
+          "needs_human_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Needs Human Reasons",
+            "type": "array"
+          },
+          "rbi_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rbi Category"
+          },
+          "rbi_deadline": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rbi Deadline"
+          },
+          "status": {
+            "enum": [
+              "received",
+              "processing",
+              "awaiting_approval",
+              "needs_human",
+              "approved",
+              "edited_and_approved",
+              "escalated"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "txn_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Txn Ref"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "urgency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Urgency"
+          }
+        },
+        "required": [
+          "case_id",
+          "customer_id",
+          "txn_ref",
+          "status",
+          "rbi_category",
+          "urgency",
+          "needs_human_reasons",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "CaseSummary",
+        "type": "object"
+      },
+      "Classification": {
+        "properties": {
+          "amounts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Amounts",
+            "type": "array"
+          },
+          "claimed_issue": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MistakeType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hint_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint Category"
+          },
+          "hint_terms": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hint Terms",
+            "type": "array"
+          },
+          "injection_phrases": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Injection Phrases",
+            "type": "array"
+          },
+          "llm_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Category"
+          },
+          "llm_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Reason"
+          },
+          "model_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Category"
+          },
+          "model_confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Confidence"
+          },
+          "model_product": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Product"
+          },
+          "model_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Version"
+          },
+          "needs_human": {
+            "default": false,
+            "title": "Needs Human",
+            "type": "boolean"
+          },
+          "needs_human_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Needs Human Reasons",
+            "type": "array"
+          },
+          "rbi_category": {
+            "title": "Rbi Category",
+            "type": "string"
+          },
+          "second_opinion_asked": {
+            "default": false,
+            "title": "Second Opinion Asked",
+            "type": "boolean"
+          },
+          "second_opinion_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Second Opinion Reasons",
+            "type": "array"
+          },
+          "source": {
+            "enum": [
+              "model",
+              "llm"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "txn_refs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Txn Refs",
+            "type": "array"
+          },
+          "urgency": {
+            "default": "normal",
+            "enum": [
+              "high",
+              "normal"
+            ],
+            "title": "Urgency",
+            "type": "string"
+          },
+          "urgency_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Urgency Reasons",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rbi_category",
+          "source"
+        ],
+        "title": "Classification",
+        "type": "object"
+      },
+      "ComplaintAccepted": {
+        "properties": {
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "duplicate_request": {
+            "default": false,
+            "title": "Duplicate Request",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "received",
+              "processing",
+              "awaiting_approval",
+              "needs_human",
+              "approved",
+              "edited_and_approved",
+              "escalated"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "status"
+        ],
+        "title": "ComplaintAccepted",
+        "type": "object"
+      },
+      "ComplaintIn": {
+        "additionalProperties": false,
+        "properties": {
+          "customer_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Customer Id",
+            "type": "integer"
+          },
+          "text": {
+            "maxLength": 10000,
+            "minLength": 10,
+            "title": "Text",
+            "type": "string"
+          },
+          "txn_ref": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "pattern": "^[A-Za-z0-9\\-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Txn Ref"
+          }
+        },
+        "required": [
+          "customer_id",
+          "text"
+        ],
+        "title": "ComplaintIn",
+        "type": "object"
+      },
+      "DecisionOut": {
+        "properties": {
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "received",
+              "processing",
+              "awaiting_approval",
+              "needs_human",
+              "approved",
+              "edited_and_approved",
+              "escalated"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "status"
+        ],
+        "title": "DecisionOut",
+        "type": "object"
+      },
+      "DedupResult": {
+        "properties": {
+          "duplicate_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duplicate Of"
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/DuplicateMatch"
+            },
+            "title": "Matches",
+            "type": "array"
+          },
+          "provisional": {
+            "default": false,
+            "title": "Provisional",
+            "type": "boolean"
+          },
+          "sim_threshold": {
+            "title": "Sim Threshold",
+            "type": "number"
+          },
+          "status": {
+            "enum": [
+              "unique",
+              "exact_duplicate",
+              "possible_duplicate"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "window_days",
+          "sim_threshold"
+        ],
+        "title": "DedupResult",
+        "type": "object"
+      },
+      "Draft": {
+        "properties": {
+          "body": {
+            "maxLength": 2500,
+            "minLength": 50,
+            "title": "Body",
+            "type": "string"
+          },
+          "citations": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Citations",
+            "type": "array"
+          },
+          "deadline": {
+            "format": "date",
+            "title": "Deadline",
+            "type": "string"
+          },
+          "resolution_steps": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 6,
+            "minItems": 1,
+            "title": "Resolution Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "body",
+          "citations",
+          "resolution_steps",
+          "deadline"
+        ],
+        "title": "Draft",
+        "type": "object"
+      },
+      "DraftFacts": {
+        "description": "Everything the draft is allowed to state as a number or date. All computed by code.",
+        "properties": {
+          "as_of": {
+            "format": "date",
+            "title": "As Of",
+            "type": "string"
+          },
+          "compensation": {
+            "title": "Compensation",
+            "type": "string"
+          },
+          "credit_by": {
+            "format": "date",
+            "title": "Credit By",
+            "type": "string"
+          },
+          "delay_days": {
+            "title": "Delay Days",
+            "type": "integer"
+          },
+          "rbi_deadline": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rbi Deadline"
+          },
+          "refund": {
+            "title": "Refund",
+            "type": "string"
+          },
+          "tat_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tat Days"
+          },
+          "total": {
+            "title": "Total",
+            "type": "string"
+          },
+          "txn_date": {
+            "format": "date",
+            "title": "Txn Date",
+            "type": "string"
+          },
+          "txn_ref": {
+            "title": "Txn Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "txn_ref",
+          "refund",
+          "compensation",
+          "total",
+          "txn_date",
+          "rbi_deadline",
+          "delay_days",
+          "tat_days",
+          "as_of",
+          "credit_by"
+        ],
+        "title": "DraftFacts",
+        "type": "object"
+      },
+      "DraftResult": {
+        "properties": {
+          "attempts": {
+            "default": 0,
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Draft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "facts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftFacts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "guardrail_errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Guardrail Errors",
+            "type": "array"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "drafted",
+              "needs_human"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "DraftResult",
+        "type": "object"
+      },
+      "DuplicateMatch": {
+        "properties": {
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "exact",
+              "possible"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "shared_txn_refs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Shared Txn Refs",
+            "type": "array"
+          },
+          "similarity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Similarity"
+          }
+        },
+        "required": [
+          "case_id",
+          "kind"
+        ],
+        "title": "DuplicateMatch",
+        "type": "object"
+      },
+      "EditIn": {
+        "properties": {
+          "body": {
+            "maxLength": 2500,
+            "minLength": 50,
+            "title": "Body",
+            "type": "string"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "title": "EditIn",
+        "type": "object"
+      },
+      "EscalateIn": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "title": "EscalateIn",
+        "type": "object"
+      },
+      "Fact": {
+        "description": "One thing read from the bank, in words an analyst can check.",
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value"
+        ],
+        "title": "Fact",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "LoginIn": {
+        "properties": {
+          "password": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          },
+          "username": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "LoginIn",
+        "type": "object"
+      },
+      "MistakeType": {
+        "enum": [
+          "UPI_FAILED_NO_CREDIT",
+          "ATM_NOT_DISPENSED",
+          "CARD_DUPLICATE",
+          "LOAN_UNDISCLOSED_FEE",
+          "WRONG_MIN_BALANCE_CHARGE"
+        ],
+        "title": "MistakeType",
+        "type": "string"
+      },
+      "Retrieval": {
+        "properties": {
+          "allowed_rules": {
+            "items": {
+              "enum": [
+                "TAT_2019",
+                "LIABILITY_2017",
+                "IOS_2021"
+              ],
+              "type": "string"
+            },
+            "title": "Allowed Rules",
+            "type": "array"
+          },
+          "clauses": {
+            "items": {
+              "$ref": "#/components/schemas/RetrievedClause"
+            },
+            "title": "Clauses",
+            "type": "array"
+          },
+          "escalation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetrievedClause"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "reranked": {
+            "title": "Reranked",
+            "type": "boolean"
+          },
+          "used_vectors": {
+            "title": "Used Vectors",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "clauses",
+          "allowed_rules",
+          "used_vectors",
+          "reranked",
+          "query"
+        ],
+        "title": "Retrieval",
+        "type": "object"
+      },
+      "RetrievedClause": {
+        "properties": {
+          "bm25_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bm25 Rank"
+          },
+          "doc_title": {
+            "title": "Doc Title",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "para": {
+            "title": "Para",
+            "type": "string"
+          },
+          "rule": {
+            "enum": [
+              "TAT_2019",
+              "LIABILITY_2017",
+              "IOS_2021"
+            ],
+            "title": "Rule",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "vector_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vector Rank"
+          },
+          "verbatim": {
+            "title": "Verbatim",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "rule",
+          "doc_title",
+          "para",
+          "url",
+          "text",
+          "verbatim",
+          "score"
+        ],
+        "title": "RetrievedClause",
+        "type": "object"
+      },
+      "Token": {
+        "properties": {
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "token_type": {
+            "const": "bearer",
+            "default": "bearer",
+            "title": "Token Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "role",
+          "expires_in"
+        ],
+        "title": "Token",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
+      "VerifiedFacts": {
+        "description": "Result of Verify. Every amount and date here is computed by code, not an LLM.\n\nverified=False means the bank data does not support a bank mistake (or Verify\ncould not tell); `reasons` says why and the case goes to a human.",
+        "properties": {
+          "as_of_date": {
+            "format": "date",
+            "title": "As Of Date",
+            "type": "string"
+          },
+          "compensation": {
+            "default": "0.00",
+            "title": "Compensation",
+            "type": "string"
+          },
+          "customer_id": {
+            "title": "Customer Id",
+            "type": "integer"
+          },
+          "deadline": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline"
+          },
+          "delay_days": {
+            "default": 0,
+            "title": "Delay Days",
+            "type": "integer"
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/Fact"
+            },
+            "title": "Facts",
+            "type": "array"
+          },
+          "mistake_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MistakeType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "needs_analyst_check": {
+            "default": false,
+            "title": "Needs Analyst Check",
+            "type": "boolean"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "refund": {
+            "default": "0.00",
+            "title": "Refund",
+            "type": "string"
+          },
+          "related_txn_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Related Txn Ref"
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule"
+          },
+          "tat_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tat Days"
+          },
+          "txn_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Txn Date"
+          },
+          "txn_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Txn Ref"
+          },
+          "verified": {
+            "title": "Verified",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "verified",
+          "customer_id",
+          "as_of_date"
+        ],
+        "title": "VerifiedFacts",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "APIKeyHeader": {
+        "in": "header",
+        "name": "X-API-Key",
+        "type": "apiKey"
+      },
+      "HTTPBearer": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Complaint intake for banks, and the analyst case API. Simulated data only.",
+    "title": "ResolveIQ Gateway",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Health Health Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health"
+      }
+    },
+    "/v1/auth/login": {
+      "post": {
+        "operationId": "login_v1_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Token"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Login"
+      }
+    },
+    "/v1/cases": {
+      "get": {
+        "operationId": "list_cases_v1_cases_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "received",
+                    "processing",
+                    "awaiting_approval",
+                    "needs_human",
+                    "approved",
+                    "edited_and_approved",
+                    "escalated"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CaseSummary"
+                  },
+                  "title": "Response List Cases V1 Cases Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Cases"
+      }
+    },
+    "/v1/cases/{case_id}": {
+      "get": {
+        "operationId": "get_case_v1_cases__case_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Case"
+      }
+    },
+    "/v1/cases/{case_id}/approve": {
+      "post": {
+        "operationId": "approve_v1_cases__case_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Approve"
+      }
+    },
+    "/v1/cases/{case_id}/edit": {
+      "post": {
+        "operationId": "edit_v1_cases__case_id__edit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Edit"
+      }
+    },
+    "/v1/cases/{case_id}/escalate": {
+      "post": {
+        "operationId": "escalate_v1_cases__case_id__escalate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EscalateIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Escalate"
+      }
+    },
+    "/v1/complaints": {
+      "post": {
+        "operationId": "file_complaint_v1_complaints_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplaintIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplaintAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "File Complaint"
+      }
+    }
+  }
+}

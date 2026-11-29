@@ -380,10 +380,12 @@ Build in 10 stages, with no calendar weeks. The moment a stage passes its gate c
 
 **Stage 4 — Agent, Verify and React UI (MVP)**
 
-- [ ] pgvector index with BM25 and a reranker
-- [ ] LangGraph flow: redact, classify, de-duplicate, verify, retrieve, draft, human approval
-- [ ] Code does all money and date maths; Pydantic-validated outputs; Groq with Ollama fallback
-- [ ] FastAPI gateway and React analyst console deployed on free tiers
+- [x] pgvector index with BM25 and a reranker
+- [x] LangGraph flow: redact, classify, de-duplicate, verify, retrieve, draft, human approval
+- [x] Code does all money and date maths; Pydantic-validated outputs; Groq with a second Groq model as fallback, then "needs manual reply" (Ollama optional, local only)
+- [ ] FastAPI gateway and React analyst console deployed on free tiers (built and running locally; deployment is a follow-up)
+
+*Gate result (29 Nov 2026):* passed **locally** on a fresh docker compose stack; see "Gate result" in `docs/stages/stage-4.md`. Deployment and the LinkedIn post are follow-ups after Stage 4.
 
 *Gate:* your own UPI test complaint goes end to end in the live demo. Then post the MVP on LinkedIn.
 

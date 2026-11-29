@@ -1,0 +1,95 @@
+// Typed client for the ResolveIQ gateway. Types come from the gateway's OpenAPI
+// (src/api/schema.d.ts, regenerated with `npm run api:types`).
+//
+// Money arrives as decimal strings ("12000.00") and is shown as-is. Nothing in the
+// console parses, adds or rounds money: code on the server already computed it.
+import type { components } from "./schema";
+
+type Schemas = components["schemas"];
+export type CaseSummary = Schemas["CaseSummary"];
+export type CaseDetail = Schemas["CaseDetail"];
+export type CaseStatus = CaseSummary["status"];
+export type VerifiedFacts = Schemas["VerifiedFacts"];
+export type DraftResult = Schemas["DraftResult"];
+export type DraftFacts = Schemas["DraftFacts"];
+export type RetrievedClause = Schemas["RetrievedClause"];
+export type Token = Schemas["Token"];
+export type ComplaintIn = Schemas["ComplaintIn"];
+export type ComplaintAccepted = Schemas["ComplaintAccepted"];
+export type DecisionOut = Schemas["DecisionOut"];
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public detail: unknown,
+  ) {
+    super(typeof detail === "string" ? detail : `request failed (${status})`);
+  }
+
+  /** Guardrail problems from a rejected edit (422), if any. */
+  get guardrailErrors(): string[] {
+    const d = this.detail as { guardrail_errors?: string[] } | undefined;
+    return Array.isArray(d?.guardrail_errors) ? d.guardrail_errors : [];
+  }
+}
+
+let onUnauthorized: () => void = () => {};
+export function setUnauthorizedHandler(handler: () => void): void {
+  onUnauthorized = handler;
+}
+
+async function request<T>(path: string, init: RequestInit & { token?: string } = {}): Promise<T> {
+  const { token, headers, ...rest } = init;
+  const response = await fetch(path, {
+    ...rest,
+    headers: {
+      ...(rest.body ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
+  });
+  const body = response.status === 204 ? null : await response.json().catch(() => null);
+  if (!response.ok) {
+    if (response.status === 401 && token) onUnauthorized();
+    throw new ApiError(response.status, body?.detail ?? body);
+  }
+  return body as T;
+}
+
+export const api = {
+  login: (username: string, password: string) =>
+    request<Token>("/v1/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
+
+  listCases: (token: string, status?: CaseStatus) =>
+    request<CaseSummary[]>(`/v1/cases${status ? `?status=${status}` : ""}`, { token }),
+
+  getCase: (token: string, caseId: string) =>
+    request<CaseDetail>(`/v1/cases/${encodeURIComponent(caseId)}`, { token }),
+
+  approve: (token: string, caseId: string) =>
+    request<DecisionOut>(`/v1/cases/${encodeURIComponent(caseId)}/approve`, { method: "POST", token }),
+
+  edit: (token: string, caseId: string, body: string) =>
+    request<DecisionOut>(`/v1/cases/${encodeURIComponent(caseId)}/edit`, {
+      method: "POST",
+      token,
+      body: JSON.stringify({ body }),
+    }),
+
+  escalate: (token: string, caseId: string, note: string | null) =>
+    request<DecisionOut>(`/v1/cases/${encodeURIComponent(caseId)}/escalate`, {
+      method: "POST",
+      token,
+      body: JSON.stringify({ note }),
+    }),
+
+  /** Customer view. Goes through the dev proxy, which adds the bank API key server-side. */
+  fileComplaint: (complaint: ComplaintIn, idempotencyKey: string) =>
+    request<ComplaintAccepted>("/intake/complaints", {
+      method: "POST",
+      body: JSON.stringify(complaint),
+      headers: { "Idempotency-Key": idempotencyKey },
+    }),
+};
+
+export const PROCESSING: CaseStatus[] = ["received", "processing"];

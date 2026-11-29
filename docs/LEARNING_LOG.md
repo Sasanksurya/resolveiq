@@ -257,3 +257,265 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 ### `tests/test_encoder.py`
 - **What:** Checks the chunked embedding with a fake model: chunks of 256 (4 in the test) are reassembled in order, the on-disk cache is reused, and long texts are cut to 2,000 characters.
 - **Why:** The machine has ~3.8 GB RAM, so embeddings are computed 256 texts at a time into a memory-mapped `.npy` file instead of one big in-memory array.
+
+---
+
+## 2026-11-29 · Stage 4 planning
+
+### `docs/stages/stage-4.md`
+- **What:** The Stage 4 plan split into 6 sessions: Verify and the money maths; redact, classify and de-duplicate; retrieval, LLM fallback and guardrails; the LangGraph flow and gateway API; the React console; and the gate check. Each session has a goal, files, a "done when" check and the exact prompt to paste.
+- **Why:** Stage 4 is the MVP and too big for one sitting. Splitting it means every session ends with something tested.
+- **Key concepts:**
+  - *Decisions recorded up front:* local demo first (deploy later), Groq → second Groq model → manual reply, RBI clause summaries until the PDFs are downloaded, a demo login with rate limits, a simple de-dup rule, and all 5 planted mistake types verified by code.
+  - *Riskiest, most deterministic part first:* Verify and the money maths come before any LLM work, and are proven against the answer key.
+
+---
+
+## 2026-11-29 · Stage 4 Session 1: Verify and the money maths (`services/pipeline-worker`)
+
+### `services/pipeline-worker/pyproject.toml` (+ `uv.lock`, `.python-version`)
+- **What:** Makes the pipeline a uv project on Python 3.12, installable as the package `riq_pipeline`. Runtime dependencies are httpx, pydantic and python-dotenv. pytest, respx and psycopg are dev-only.
+- **Why:** In Stage 4 the gateway imports the pipeline as a path dependency, and in Stage 6 a worker runs it. Both need it to be a real package, not a folder of scripts.
+- **Key concepts:** *build backend* (hatchling turns the folder into an installable package); *dependency groups* (test-only libraries never ship with the app).
+
+### `riq_pipeline/__init__.py`
+- **What:** The package entry point. It exposes `verify`, `VerifiedFacts` and `MistakeType`.
+- **Why:** Callers write `from riq_pipeline import verify` and don't need to know the internal file layout.
+
+### `riq_pipeline/config.py`
+- **What:** `load_env()` finds the repo-root `.env` and loads it without overriding variables that are already set.
+- **Why:** The same code runs locally (reading `.env`) and in Docker (real env vars). Tests can still override any value.
+
+### `riq_pipeline/schemas.py`
+- **What:** Pydantic models for what the mock bank returns (customer, account, loan, transaction) and what Verify returns (`VerifiedFacts`, `Fact`, `MistakeType`).
+- **Why:** Typed data, checked at the boundary. If the bank sends something unexpected, we get a clear error instead of a wrong number later on.
+- **Key concepts:** *Decimal money* (the bank sends amounts as strings, which parse exactly into Decimal); *verified flag + reasons* (an honest "I can't confirm this" beats a guess); *`needs_analyst_check`* (verified by code, but one fact needs a human eye, e.g. whether an ATM actually dispensed cash).
+
+### `riq_pipeline/bank_client.py`
+- **What:** A small read-only httpx client for the mock bank: `get_customer`, `get_transaction`, and `iter_transactions` (which pages through results). It has a timeout, and every failure becomes `BankNotFound`, `BankUnavailable` or `BankBadResponse`.
+- **Why:** The pipeline must never crash or hang on a slow or broken bank. Typed errors let the caller decide what to do: retry when the bank is down, send to a human when a record is missing.
+- **Key concepts:** *timeouts* (never wait forever on a network call); *typed errors* (callers catch meaning, not HTTP codes); *read-only by construction* (the client only has GET methods).
+
+### `riq_pipeline/money.py`
+- **What:** All refund, compensation and deadline maths, as small pure functions. Deadline = T + TAT (UPI 1 day, ATM 5 days). Days late = days after the deadline. Compensation = Rs 100 × days late. Refunds are rounded to the paisa. Dates are in IST, and "today" comes from `VERIFY_AS_OF_DATE` when it is set.
+- **Why:** The project's top rule: money and dates are computed in Python, never by an LLM. Keeping it all in one module means one place to test and one place to audit.
+- **Key concepts:** *Decimal, never float* (0.1 + 0.2 ≠ 0.3 in float, and `to_money` refuses floats outright); *IST dates* (a payment at 01:30 IST is 20:00 UTC the day before, and RBI counts Indian calendar days); *deadline day is on time* (a reversal on T+1 itself owes nothing); *a fixed "as of" date* (tests match the answer key forever).
+
+### `riq_pipeline/verify.py`
+- **What:** `verify(client, customer_id, txn_ref=None, claimed_issue=None)` reads the bank and checks for 5 mistakes. A UPI debit still pending. An ATM debit the customer says gave no cash. Two identical card charges within 10 minutes. A loan charge that is not in the Key Fact Statement. A minimum-balance fee on an account that met the minimum. With no txn ref, it scans the customer's accounts and accepts the result only if exactly one candidate turns up.
+- **Why:** The reply to a customer must rest on facts the bank's own records confirm. Anything that doesn't check out goes to a human with a written reason.
+- **Key concepts:**
+  - *Independent of the answer key's generator:* it never imports `plant.py`. It only uses what the bank API shows.
+  - *Ownership check:* a transaction must be on one of this customer's accounts.
+  - *ATM limit:* bank data can't show whether cash came out (a real bank checks the ATM's electronic journal). So an ATM case needs the customer's claim and is flagged for the analyst.
+  - *Known simplifications:* the mock bank has no Key Fact Statement data, so the list of disclosed loan charges lives in code. It has no balance history, so the minimum-balance check uses the current balance.
+
+### `tests/test_money.py`
+- **What:** Date edge cases (same day, deadline day, one day late, month ends, year end, leap day, an ATM deadline crossing a leap February), IST versus UTC dates, refusing floats, and the test customer's Rs 12,000 / Rs 700 case.
+- **Why:** Off-by-one errors in day counting are the most likely money bug. Each edge gets its own test.
+
+### `tests/fakes.py`
+- **What:** `FakeBank`, an in-memory stand-in for `BankClient`, plus builders for customers, accounts, loans and transactions.
+- **Why:** Unit tests for Verify run in milliseconds and need no database or Docker.
+- **Key concepts:** *duck typing* (the fake has the same methods as the real client, so Verify can't tell them apart).
+
+### `tests/test_verify.py`
+- **What:** Each mistake type against the fake bank, plus all the cases that must *not* verify: successful, failed or reversed payments, a single genuine card purchase, a fee on an underfunded account, a disclosed loan fee, someone else's transaction. Also the scan mode and claims that disagree with bank data.
+- **Why:** A false "yes" here would promise a customer money the bank doesn't owe. The negative cases matter as much as the positive ones.
+
+### `tests/test_bank_client.py`
+- **What:** The HTTP client against a mocked network (respx). It checks Decimal parsing, IST timestamps, paging, and that 404, 5xx, other 4xx, bad JSON, timeouts and refused connections each become the right typed error.
+- **Why:** Proves the error handling works without needing a broken bank.
+- **Key concepts:** *HTTP mocking* (respx intercepts httpx calls and returns canned responses).
+
+### `tests/test_verify_answer_key.py`
+- **What:** An integration test. It runs Verify through the live mock-bank API for every row of `bank_eval.answer_key` and requires exact Decimal equality on refund, compensation, delay days, dates and type. It also checks the test customer's case (by txn ref and by scan) and that genuine transactions don't verify.
+- **Why:** This is the proof that the code's maths matches the planted ground truth, row by row.
+- **Key concepts:** *admin connection only in the test* (Verify itself only ever sees the read-only API, never the answer key); *integration marker* (needs `docker compose up -d` and a seeded bank, and skips cleanly otherwise).
+
+---
+
+## 2026-11-29 · Stage 4 Session 2: redact, classify, de-duplicate
+
+### `services/ml-service/ml_service/api.py`
+- **What:** A FastAPI app. `POST /classify` returns the CFPB product, its RBI category, a confidence and the top 3, using the registered Stage 3 TF-IDF model. `POST /embed` returns MiniLM vectors. `GET /health` reports which model version is loaded.
+- **Why:** The pipeline needs the classifier and embeddings as a service. Torch and the large TF-IDF model then load once, in one process, instead of in every worker.
+- **Key concepts:**
+  - *Unwrapping the pyfunc:* MLflow's wrapper only has `predict`, so the API reaches the sklearn pipeline inside it to call `predict_proba` and get a confidence.
+  - *Lazy loading:* MiniLM loads on the first `/embed`, so a classify-only workload never pays for torch.
+  - *Dependency injection in `create_app`:* tests pass fake models and run in milliseconds.
+
+### `services/ml-service/tests/test_api.py`
+- **What:** API tests with fake models (ranking, RBI mapping, input limits), plus one test that loads the real registered model.
+- **Why:** Checks the HTTP contract the pipeline relies on, and that the registry still loads.
+
+### `riq_pipeline/signals.py`
+- **What:** Plain-code reading of complaint text. Amounts in Indian formats (₹, Rs, INR, rupaye, "12k", "1,50,000", "3,000/-") parsed to Decimal. Dates in day-first order. Transaction refs. India keyword hints. Urgency rules. Prompt-injection phrases.
+- **Why:** The Stage 3 model was trained on US complaints and has never seen "UPI". On the test UPI complaint it said "Checking or savings account" with 0.96 confidence. Keyword hints catch these cases, and they also give Verify the customer's claim (e.g. an ATM that didn't dispense cash).
+- **Key concepts:** *Deterministic rules next to ML* (cheap, explainable, testable); *protected spans* (amounts, dates and refs are marked so redaction never touches them); *two-pass urgency* (from the text now, and again once Verify knows how late the refund is).
+
+### `riq_pipeline/redact.py`
+- **What:** Presidio with spaCy `en_core_web_sm`, plus custom recognizers for PAN, Aadhaar (Verhoeff check digit), UPI VPA, IFSC, Indian mobile numbers, and account numbers (only when "a/c", "account" etc. comes just before). Names come from spaCy plus patterns ("my name is", "mera naam", titles, signature lines). Each value becomes a numbered placeholder like `<PERSON_1>`.
+- **Why:** No model, ours or Groq's, should ever see a customer's personal data.
+- **Key concepts:**
+  - *Check digits:* Aadhaar's Verhoeff digit cuts false alarms on random 12-digit numbers such as UPI UTRs.
+  - *Context decides:* "a/c 1234…" is an account number, while "UTR 1234…" is a reference to keep.
+  - *Trimming spaCy:* the small model tags Hinglish words ("Mera", "ko nahi mile") as names, so its hits are trimmed to 2–4 Capitalised name words. Single names rely on the patterns.
+  - *The map stays server-side:* `RedactionMap` hides its values in `repr`, and `RedactedText` is the only type `llm.py` accepts.
+
+### `riq_pipeline/llm.py`
+- **What:** A minimal Groq call. JSON mode, temperature 0, 10 s timeout, a Pydantic-validated answer, one retry (sending back the validation error), then `LLMFailed`.
+- **Why:** LLM output is untrusted until it parses into the expected shape. If it fails twice, a human takes over rather than the code guessing.
+- **Key concepts:** *Delimiting untrusted text* (the complaint sits inside `<complaint>` tags, and a closing tag inside the text is defused so it can't break out); *`max_retries=0` on the SDK* (only our own single retry runs, so one slow model can't take 3 × the timeout).
+
+### `riq_pipeline/ml_client.py`
+- **What:** An httpx client for ml-service (`classify`, `embed`). Every failure becomes `MLServiceError`.
+- **Why:** If the classifier is down, classify can fall back to the LLM instead of crashing.
+
+### `riq_pipeline/classify.py`
+- **What:** Combines the model, the keyword hints and the LLM. The LLM is asked when confidence is below `CLASSIFIER_CONFIDENCE_THRESHOLD`, when the hints disagree with the model, or when ml-service is down. The LLM picks one of the 10 RBI categories from `config/category_map.yaml`. A suspected prompt injection, or an LLM that fails twice, sends the case to a human.
+- **Why:** A wrong category leads to the wrong RBI rule and the wrong reply. A second opinion costs one LLM call, and only when it's likely to help.
+- **Key concepts:** *Dynamic Pydantic schema* (`Literal[...]` built from the category map, so the LLM can't invent a category); *recording the reasons* (the result says which source won and why, for the analyst and the audit log).
+
+### `riq_pipeline/dedup.py`
+- **What:** An exact duplicate is the same customer with a transaction ref in common. A possible duplicate is the same customer within `DEDUP_WINDOW_DAYS` with embedding cosine ≥ `DEDUP_SIM_THRESHOLD`, marked `provisional`.
+- **Why:** The same complaint filed twice (app, then email) should become one case, not two refunds.
+- **Key concepts:** *Pure function* (it takes the earlier cases as input, and Session 4 reads them from Postgres); *provisional threshold* (two paraphrases of the same UPI complaint scored 0.74 with MiniLM, below the placeholder 0.85, which is why tuning on labelled pairs matters).
+
+### `tests/fixtures/complaints.yaml` (+ `tests/fixtures/__init__.py`)
+- **What:** 20 synthetic Indian-style complaints: UPI, ATM, card, loan, minimum balance, NEFT, service, 5 in Hinglish, heavy PII and one prompt injection. Each lists the PII that must go, the values that must stay, and the expected keyword hint.
+- **Why:** One shared, realistic test set for redaction and classification. Every value is made up. Aadhaar-shaped numbers pass the checksum but belong to no one.
+
+### `tests/test_redact.py`, `test_signals.py`, `test_llm.py`, `test_classify.py`, `test_dedup.py`, `test_ml_client.py`
+- **What:** Unit tests for each module, with ml-service and Groq faked. Redaction runs on all 20 fixtures and must leave the keyword hints working (to catch over-redaction).
+- **Why:** These run in seconds with no network, so they can run on every change.
+
+### `tests/test_classify_live.py`
+- **What:** The test UPI complaint through the real ml-service and one real Groq call. It only runs with `RUN_LIVE_LLM=1`.
+- **Why:** Proves the whole chain works for real, without spending Groq quota on every test run.
+
+---
+
+## 2026-11-29 · Stage 4 Session 3: retrieval, LLM fallback, drafting and guardrails
+
+### `config/rbi_clauses.yaml`
+- **What:** 16 RBI clauses ResolveIQ can cite. There are TAT 2019 annex rows (UPI, ATM, IMPS, card-to-card, POS) and definitions; liability 2017 (zero and limited liability, shadow credit, 90 days); and the Ombudsman 2021 escalation. Each has an id, rule, paragraph, URL, text and a `verbatim` flag.
+- **Why:** Drafts must cite a real rule, and retrieval needs something to search until the PDFs are downloaded.
+- **Key concepts:** *verbatim vs paraphrase* (TAT and liability extracts were copied from rbi.org.in's HTML pages; the scheme text is only in the PDF, so those are labelled paraphrases and drafts may not quote them); *source of truth in git* (the database table is rebuilt from this file).
+
+### `services/pipeline-worker/sql/rbi_chunks.sql`
+- **What:** The `riq` schema and the `riq.rbi_chunks` table: clause text, a `vector(384)` embedding, an HNSW cosine index, and a content hash.
+- **Key concepts:** *pgvector* (vectors stored in Postgres, searched with `<=>`); *HNSW* (an approximate nearest-neighbour index, overkill for 16 rows, but the same setup scales to real PDF chunks).
+
+### `riq_pipeline/rbi_clauses.py`
+- **What:** Loads and validates the YAML (unique ids, known rules, one-line text) into `Clause` models.
+
+### `riq_pipeline/index_rbi.py`
+- **What:** `uv run python -m riq_pipeline.index_rbi` embeds each clause via ml-service `/embed` and upserts it. Unchanged clauses are skipped by hash, and removed clauses are deleted.
+- **Why:** Re-indexing has to be safe to repeat, and fast when nothing changed. This is the start of the "automatic re-index when a new circular arrives" idea.
+
+### `riq_pipeline/retrieve.py`
+- **What:** Hybrid search. It filters to the rules that fit the case, runs pgvector and BM25 side by side, merges them with reciprocal-rank fusion, then reranks with the cross-encoder via ml-service `/rerank`. The top 3 come back, plus the escalation clause.
+- **Why:** Vectors catch meaning ("money not received"), BM25 catches exact words ("UPI", "T + 1"), and the cross-encoder reads query and clause together for the final order.
+- **Key concepts:**
+  - *RRF:* score = Σ 1/(60 + rank); it needs no score calibration between retrievers.
+  - *Query expansion from code:* the claimed mistake adds a plain-English description, which fixed most Hinglish misses.
+  - *Graceful degradation:* with ml-service down it falls back to BM25 only and the fused order, and says so.
+
+### `riq_pipeline/llm.py` (extended)
+- **What:** Now a chain: `GROQ_MODEL` (qwen), then `GROQ_FALLBACK_MODEL` (gpt-oss-20b), then optional local Ollama, then `ManualReplyNeeded`. Each attempt is logged as one JSON line (model, attempt, outcome, latency).
+- **Why:** A free-tier quota or an outage shouldn't stop the pipeline. It should fall back, and when nothing works, hand the case to a human.
+- **Key concepts:** *fallback chain*; *structured logs* (machine-readable lines that a dashboard can count later).
+
+### `riq_pipeline/draft.py`
+- **What:** Builds `DraftFacts` from Verify's output (refund, compensation, total, dates, and credit-by from `money.credit_by`). It gives the LLM those facts plus the retrieved clauses, with the complaint as delimited data, and asks for a Pydantic `Draft` (body, citations, resolution steps, deadline). On failure it retries once with the guardrail errors; after that, the case goes to a human.
+- **Why:** The LLM writes words only. Every number in the reply was computed in Python and is checked afterwards.
+
+### `riq_pipeline/guardrails.py`
+- **What:** Checks run on every draft:
+  - every Rs amount is a computed one, and the refund and compensation both appear;
+  - every date is a computed one and includes its year;
+  - every "N days" figure is computed or appears in a cited clause;
+  - citations are only retrieved clauses;
+  - there are no placeholders, and `redact()` finds no personal data.
+- **Why:** Catches invented numbers, invented rules, prompt-injected amounts and PII leaks before a human sees the draft.
+- **Key concepts:** *reusing the extractors* (the same `signals.py` parsers that read complaints also check drafts); *errors without PII* (they can go back to the LLM and into the audit log).
+
+### `riq_pipeline/money.py` (addition) and `ml_service/api.py` (`/rerank`, preloading)
+- **What:** `credit_by(as_of)` is the promised credit date (`REFUND_CREDIT_DAYS`, default 1). ml-service gained `POST /rerank`, and it now loads MiniLM and the cross-encoder at startup (`ML_PRELOAD`), with the model load under a lock.
+- **Why:** The first `/embed` call took more than 10 s (the client timeout) while torch loaded, and two first requests could load the model twice.
+
+### Tests: `test_retrieve.py`, `test_rbi_clauses.py`, `test_guardrails.py`, `test_draft.py`, `test_draft_live.py` (+ chain tests in `test_llm.py`)
+- **What:** Rule filter, RRF, BM25, rerank and degraded modes with fakes. Live retrieval puts the right TAT row first for the UPI, ATM and Hinglish UPI complaints. Each guardrail is tested with a failing draft. The fallback chain is tested with Groq faked. Prompt injection can't change an amount. One live draft runs only with `RUN_LIVE_LLM=1`.
+
+---
+
+## 2026-11-29 · Stage 4 Session 4: LangGraph flow and the gateway API
+
+### `riq_pipeline/graph.py`
+- **What:** The pipeline as a LangGraph `StateGraph`: classify → dedup → verify → retrieve → draft → await_approval → human_gate → finalise. Conditional edges send a case to `needs_human` when the LLM failed, injection is suspected, it's an exact duplicate, the facts don't verify, the bank is down, or the draft fails. Both waiting states lead to `human_gate`, which pauses with `interrupt()`.
+- **Why:** A complaint can wait days for an analyst. A checkpointed graph pauses with all its state saved, and resumes exactly where it stopped, even after a restart.
+- **Key concepts:**
+  - *interrupt / Command(resume=...):* the graph stops and hands control to a person; their decision is the value `interrupt()` returns.
+  - *Thread id = case id:* one checkpoint history per case.
+  - *Pause in its own node:* LangGraph re-runs the paused node from the top on resume, and a node's update isn't saved until it finishes, so the status is set one node *before* the pause.
+  - *Dependency injection:* the graph gets bank, ml, LLM, retrieval store and a `record` callback, so tests run it with fakes and an in-memory checkpointer.
+
+### `services/gateway-api/` (new uv project: `pyproject.toml`, `uv.lock`)
+- **What:** The FastAPI gateway. It imports `riq_pipeline` as an editable path dependency.
+
+### `sql/schema.sql` and `app/migrate.py`
+- **What:** Tables `riq.cases`, `riq.audit_log` and `riq.idempotency_keys`, the `riq_graph` schema for LangGraph's checkpoint tables, and the `riq_app` role with minimal grants. `uv run python -m app.migrate` runs on the host as admin and is safe to repeat.
+- **Why:** The running service should never have more rights than it needs.
+- **Key concepts:** *Least privilege* (the gateway can't alter tables); *append-only audit log* (the app role has INSERT and SELECT but no UPDATE, DELETE or TRUNCATE, and a test proves it); *only redacted text is stored*, including in the checkpoints (another test searches every table for the raw name).
+
+### `app/config.py`
+- **What:** Settings from env vars. It checks that `JWT_SECRET` is long enough and that password hashes really are argon2.
+
+### `app/auth.py` and `app/hash_password.py`
+- **What:** The bank side uses an `X-API-Key` compared with `hmac.compare_digest`. The console side logs in with username and password (argon2 hashes from env) and gets an HS256 JWT valid for 60 minutes, with roles analyst and manager. `hash_password` prompts for a password and prints its hash.
+- **Key concepts:** *constant-time comparison* (stops timing attacks on keys and usernames); *dummy hash for unknown users* (a login takes the same time whether or not the user exists); *never store passwords* (only hashes, from env).
+
+### `app/db.py`
+- **What:** `CaseRepo`. It creates a case and its idempotency key in one transaction, `record()` applies the pipeline's changes and writes one audit row (before/after of only what changed), and it also handles reads, lists and earlier cases for dedup.
+- **Key concepts:** *Idempotency keys* (a retried request returns the same case, while the same key with a different body gets 409); *SELECT … FOR UPDATE* (two updates to one case can't interleave); *JSONB* for structured case data.
+
+### `app/runner.py`
+- **What:** `Pipeline.start()` runs the graph as a FastAPI background task and turns any crash into `needs_human`. `Pipeline.decide()` resumes the paused graph with an analyst's decision, and a crashed run can still be escalated.
+
+### `app/models.py`, `app/main.py`, `app/server.py`
+- **What:** Request and response models and the endpoints: `POST /v1/complaints` (202 + case id), `GET /v1/cases[/{id}]`, `POST /v1/cases/{id}/approve | edit | escalate`, `POST /v1/auth/login`, `GET /health`. Rate limits come from slowapi. An edited reply goes through the same guardrails as an LLM draft.
+- **Key concepts:** *202 Accepted + background task* (the bank isn't kept waiting for LLM calls); *`extra="forbid"`* (a caller can't sneak in fields like `refund`).
+
+### `tests/conftest.py`, `tests/test_api.py`
+- **What:** 21 tests against a throwaway `resolveiq_test` database with a separate test role, using fakes for the bank, ml-service and the LLM. They cover the happy path, idempotency, auth, rate limits, routing to needs_human, approve/edit/escalate, resuming after a restart, the append-only audit log, and the "no raw PII anywhere" check.
+
+### `services/ml-service/Dockerfile`, `services/gateway-api/Dockerfile`, `.dockerignore`, `docker-compose.yml`
+- **What:** Two new images, built from the repo root so they get `config/` and the sibling service. ml-service installs CPU-only torch (same version as the lock) instead of the 5 GB CUDA build. Compose adds both services on 127.0.0.1, mounts the model artifacts read-only, and caches Hugging Face models in a volume.
+- **Key concepts:** *build context* (what Docker can see; `.dockerignore` keeps `.env`, data and artifacts out of images); *health checks + depends_on* (the gateway starts only after db, mock bank and ml-service are healthy); *non-root user* in every image.
+
+### Fixes found by the live end-to-end run (Session 4)
+- **Bank text is personal data too.** Verify copied the bank's transaction description ("UPI paid to someone@oksbi") into its facts, which are stored, audited and checkpointed. The complaint text was redacted, but this third-party UPI ID wasn't. `verify._safe()` now redacts bank descriptions. The gateway's fake bank uses a real-looking UPI ID so the "no raw PII anywhere" test covers it; the test was confirmed to fail on the old code.
+- **uv's cache was baked into the images** (1.6 GB in ml-service). `UV_NO_CACHE=1` in the Dockerfiles: ml-service 5.03 → 2.87 GB, gateway 1.37 → 0.87 GB.
+- **Shell pitfall:** `cmd <<EOF 3<&0` makes fd 3 a copy of the heredoc, not of the pipe, so a password piped that way arrives empty. Pass secrets on stdin to a script *file*, and assert their length before using them.
+
+---
+
+## 2026-11-29 · Stage 4 Session 5: React analyst console (`frontend/`)
+
+- **`package.json`, `tsconfig.json`, `index.html`, `vite.config.ts`, `.gitignore`:** Vite + React 19 + TypeScript 5.9 (7.x isn't supported by openapi-typescript yet) + Tailwind 4. The dev server proxies `/v1` to the gateway, and proxies `/intake/complaints` to `/v1/complaints` while adding `X-API-Key` in Node. *Key concept:* a secret read without the `VITE_` prefix never reaches the browser bundle.
+- **`openapi.json`, `src/api/schema.d.ts`:** the gateway's OpenAPI schema (`app.export_openapi`) and TypeScript types generated from it (`npm run api:types`). A gateway change then shows up as a type error.
+- **`src/api/client.ts`:** a small typed `fetch` client. Money stays a string, and 401 logs you out.
+- **`src/auth.tsx`:** login state (JWT in memory + sessionStorage, dropped on expiry or 401) and `RequireAuth`, which redirects to /login and back.
+- **`src/components/ui.tsx`, `src/components/FactsTable.tsx`:** status badge, cards, text helpers, and the verified-facts table that shows server-computed amounts as given and never calculates.
+- **`src/pages/*.tsx`, `src/App.tsx`, `src/main.tsx`, `src/index.css`:** the Login, Cases, Case detail and File-a-complaint pages, plus routing. One Idempotency-Key is kept per complaint until it succeeds, so a retry never makes two cases.
+- **`src/test/*`:** 9 vitest + Testing Library tests: amounts shown as given, no number conversion anywhere in the source, the login redirect, approve buttons disabled while pending, guardrail errors on edit, and intake headers (an Idempotency-Key, no API key, the same key on retry).
+- **`scripts/check-bundle.mjs`:** fails if any secret from `.env` appears in `dist/`. It was confirmed to fail when a key is planted.
+
+---
+
+## 2026-11-29 · Stage 4 Session 6: the gate check
+
+- **`scripts/stage4_gate.sh`:** builds a fresh, throwaway copy of the whole stack as its own compose project (`resolveiq-gate`), seeds the mock bank, migrates the `riq` schema, indexes the RBI clauses and runs the checks three times: with the normal Groq models, with `GROQ_MODEL` set to a model that does not exist, and with both models set that way. Then it restarts the gateway normally so you can record the console. `scripts/stage4_gate.sh down` deletes the gate stack. *Key concepts:* a *compose project name* (`-p`) gives a stack its own containers, network and volumes, so `down -v` on the gate can never delete the normal stack's cases; *shell variables override `.env`* in compose, which is how the gate forces a model failure and uses a one-off analyst password without editing `.env`; *a missing model name* is a real failure (Groq rejects it) that costs no tokens.
+- **`scripts/stage4_gate.py`:** files complaints through the real API and prints PASS/FAIL for each gate check: idempotency, PII redaction, category, Verify's facts, refund and compensation against `bank_eval.answer_key`, the draft's citation and amounts, approval and the audit trail, prompt injection, and the two LLM-failure paths. Only this script reads the answer key (with the admin `DATABASE_URL`). *Key concepts:* an end-to-end check grades the system against an answer key it cannot see; amounts are compared as `Decimal`, never floats; each extra case uses a different customer, so the de-duplication rule cannot make a check pass for the wrong reason.
+- **`docker-compose.gate.yml`:** an override file used only by the gate. It points the gate stack at the normal stack's model-cache volume so the models are not downloaded again. *Key concept:* compose merges `-f` files in order, so a small override can change one thing without copying the whole file.

@@ -1,0 +1,177 @@
+# RBI clauses that ResolveIQ retrieves and cites. SUMMARY UNTIL PDFs ARE ADDED.
+#
+# verbatim: true  -> text copied from the circular's HTML notification page on
+#                    rbi.org.in (read 2026-11-29). "…" marks text left out.
+#                    Re-check against the PDF once it is in data/raw/rbi/.
+# verbatim: false -> our own plain-English paraphrase (the scheme text is only
+#                    in the PDF, which we could not download). Drafts must not
+#                    put paraphrased text in quote marks.
+#
+# rule matches `rule` in config/category_map.yaml:
+#   TAT_2019 · LIABILITY_2017 · IOS_2021
+# Money and dates are never taken from here at run time: money.py computes them.
+
+version: 1
+status: summary until PDFs are added
+
+documents:
+  TAT_2019:
+    title: Harmonisation of Turn Around Time (TAT) and customer compensation for failed transactions using authorised Payment Systems
+    reference: RBI/2019-20/67, DPSS.CO.PD No.629/02.01.014/2019-20, 20 Sept 2019
+    url: https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=11693
+  LIABILITY_2017:
+    title: Customer Protection – Limiting Liability of Customers in Unauthorised Electronic Banking Transactions
+    reference: RBI/2017-18/15, DBR.No.Leg.BC.78/09.07.005/2017-18, 6 July 2017
+    url: https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=11040
+  IOS_2021:
+    title: Reserve Bank – Integrated Ombudsman Scheme, 2021
+    reference: CEPD.PRD.No.S873/13.01.001/2021-22, 12 Nov 2021
+    url: https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=12192&Mode=0
+
+clauses:
+  # ---------- TAT 2019: failed transactions ----------
+  - id: TAT2019-UPI-4A
+    rule: TAT_2019
+    para: Annex, Sl. no. 4(a) (UPI)
+    verbatim: true
+    text: >-
+      UPI. Account debited but the beneficiary account is not credited (transfer of funds).
+      If unable to credit the beneficiary account, auto reversal (R) by the Beneficiary bank
+      latest on T + 1 day. ₹100/- per day if delay is beyond T + 1 day.
+
+  - id: TAT2019-ATM-1A
+    rule: TAT_2019
+    para: Annex, Sl. no. 1(a) (ATM)
+    verbatim: true
+    text: >-
+      ATM. Customer’s account debited but cash not dispensed. Pro-active reversal (R) of failed
+      transaction within a maximum of T + 5 days. ₹ 100/- per day of delay beyond T + 5 days,
+      to the credit of the account holder.
+
+  - id: TAT2019-IMPS-3A
+    rule: TAT_2019
+    para: Annex, Sl. no. 3(a) (IMPS)
+    verbatim: true
+    text: >-
+      IMPS. Account debited but the beneficiary account is not credited. If unable to credit to
+      beneficiary account, auto reversal (R) by the Beneficiary bank latest on T + 1 day.
+      ₹100/- per day if delay is beyond T + 1 day.
+
+  - id: TAT2019-CARD2CARD-2A
+    rule: TAT_2019
+    para: Annex, Sl. no. 2(a) (card-to-card transfer)
+    verbatim: true
+    text: >-
+      Card to card transfer. Card account debited but the beneficiary card account not credited.
+      Transaction to be reversed (R) latest within T + 1 day, if credit is not effected to the
+      beneficiary account. ₹ 100/- per day of delay beyond T + 1 day.
+
+  - id: TAT2019-POS-2B
+    rule: TAT_2019
+    para: Annex, Sl. no. 2(b) (POS, card present)
+    verbatim: true
+    text: >-
+      Point of Sale (card present). Account debited but confirmation not received at merchant
+      location i.e., charge-slip not generated. Auto-reversal within T + 5 days. ₹ 100/- per day
+      of delay beyond T + 5 days.
+
+  - id: TAT2019-T-DEFINITION
+    rule: TAT_2019
+    para: Annex, General Instructions, paras 4 and 5
+    verbatim: true
+    text: >-
+      T is the day of transaction and refers to the calendar date. R is the day on which the
+      reversal is concluded and the funds are received by the issuer / originator.
+
+  - id: TAT2019-CREDIT-PUSH
+    rule: TAT_2019
+    para: Annex, General Instructions, para 1(1)
+    verbatim: true
+    text: >-
+      If the transaction is a ‘credit-push’ funds transfer and the beneficiary account is not
+      credited while the debit to originator has been effected, then credit is to be effected
+      within the prescribed time period failing which the penalty has to be paid to the
+      beneficiary;
+
+  - id: TAT2019-SUO-MOTO
+    rule: TAT_2019
+    para: Circular, paras 4 and 5
+    verbatim: true
+    text: >-
+      … the prescribed TAT is the outer limit for resolution of failed transactions; and …
+      Wherever financial compensation is involved, the same shall be effected to the customer’s
+      account suo moto, …
+
+  # ---------- Liability 2017: unauthorised electronic transactions ----------
+  - id: LIAB2017-ZERO-BANK-FAULT
+    rule: LIABILITY_2017
+    para: Para 6(i), Zero Liability of a Customer
+    verbatim: true
+    text: >-
+      Zero Liability of a Customer. Contributory fraud/ negligence/ deficiency on the part of the
+      bank (irrespective of whether or not the transaction is reported by the customer).
+
+  - id: LIAB2017-ZERO-THIRD-PARTY
+    rule: LIABILITY_2017
+    para: Para 6(ii), Zero Liability of a Customer
+    verbatim: true
+    text: >-
+      Zero Liability of a Customer (third party breach). … the customer notifies the bank within
+      three working days of receiving the communication from the bank regarding the unauthorised
+      transaction.
+
+  - id: LIAB2017-REPORTING-TABLE
+    rule: LIABILITY_2017
+    para: Para 8, Table 2 (summary of customer liability)
+    verbatim: true
+    text: >-
+      Within 3 working days: Zero liability. Within 4 to 7 working days: The transaction value or
+      the amount mentioned in Table 1, whichever is lower. Beyond 7 working days: As per bank’s
+      Board approved policy.
+
+  - id: LIAB2017-SHADOW-CREDIT
+    rule: LIABILITY_2017
+    para: Para 9 (reversal timeline)
+    verbatim: true
+    text: >-
+      On being notified by the customer, the bank shall credit (shadow reversal) the amount
+      involved … within 10 working days from the date of such notification by the customer
+      (without waiting for settlement of insurance claim, if any).
+
+  - id: LIAB2017-90-DAYS
+    rule: LIABILITY_2017
+    para: Paras 10(i) and 10(ii)
+    verbatim: true
+    text: >-
+      … but not exceeding 90 days from the date of receipt of the complaint, and the customer is
+      compensated as per provisions of paragraphs 6 to 9 above; … where it is unable to resolve
+      the complaint or determine the customer liability, if any, within 90 days, the compensation
+      as prescribed in paragraphs 6 to 9 is paid to the customer;
+
+  # ---------- Integrated Ombudsman Scheme 2021: escalation ----------
+  - id: IOS2021-ESCALATION
+    rule: IOS_2021
+    para: Scheme (PDF), clause on filing a complaint (number to confirm from the PDF)
+    verbatim: false
+    text: >-
+      Paraphrase: the customer must first complain to the bank. If the bank rejects the
+      complaint, does not reply within 30 days, or the customer is not satisfied with the reply,
+      the customer can complain to the RBI Ombudsman online at cms.rbi.org.in.
+
+  - id: IOS2021-GROUND
+    rule: IOS_2021
+    para: Scheme (PDF), grounds of complaint (number to confirm from the PDF)
+    verbatim: false
+    text: >-
+      Paraphrase: a customer can complain under the Scheme about a deficiency in service by a
+      bank or other entity the RBI regulates.
+
+  - id: IOS2021-INTEGRATION
+    rule: IOS_2021
+    para: Notification, para 1
+    verbatim: true
+    text: >-
+      … integrates the three Ombudsman schemes – (i) the Banking Ombudsman Scheme, 2006 … (ii) the
+      Ombudsman Scheme for Non-Banking Financial Companies, 2018; and (iii) the Ombudsman Scheme
+      for Digital Transactions, 2019 into the Reserve Bank - Integrated Ombudsman Scheme, 2021
+      (the Scheme).
