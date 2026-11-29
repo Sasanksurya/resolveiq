@@ -40,3 +40,13 @@ def get_settings() -> Settings:
         raise RuntimeError("DATABASE_URL is not set (see .env.example)")
     schema = validate_schema(os.environ.get("BANK_SCHEMA", DEFAULT_SCHEMA))
     return Settings(database_url=database_url, schema=schema)
+
+
+def get_test_contact() -> tuple[str, str]:
+    """Email and phone of the one real test customer, from TEST_CUSTOMER_EMAIL / _PHONE."""
+    _load_repo_dotenv()
+    email = os.environ.get("TEST_CUSTOMER_EMAIL", "").strip()
+    phone = os.environ.get("TEST_CUSTOMER_PHONE", "").strip()
+    if not email or not phone:
+        raise RuntimeError("TEST_CUSTOMER_EMAIL and TEST_CUSTOMER_PHONE must be set (see .env.example)")
+    return email, phone

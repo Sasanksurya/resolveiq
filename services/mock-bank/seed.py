@@ -3,17 +3,22 @@
 Deterministic: Faker("en_IN") and random.Random are both seeded with 42, and all
 dates come from fixed ranges (never "today"), so every run produces identical rows.
 
-Usage:  uv run python seed.py            # rebuilds schema "bank"
-        uv run python seed.py --schema x # rebuilds another schema
+Usage:  uv run python seed.py            # rebuilds schemas "bank" and "bank_eval"
+        uv run python seed.py --schema x # rebuilds "x" and "x_eval"
 
-The target schema is DROPPED and recreated in one transaction. Nothing outside
-it is touched.
+main() also plants known mistakes (see plant.py) and writes their answer key to
+the separate "<schema>_eval" schema. It needs TEST_CUSTOMER_EMAIL and
+TEST_CUSTOMER_PHONE for the one real test customer.
+
+Both schemas are DROPPED and recreated in one transaction. Nothing outside
+them is touched.
 """
 
 from __future__ import annotations
 
 import argparse
 import random
+import sys
 from dataclasses import astuple, dataclass, fields
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
@@ -23,7 +28,7 @@ import psycopg
 from faker import Faker
 from psycopg import sql
 
-from app.config import DEFAULT_SCHEMA, get_settings, validate_schema
+from app.config import DEFAULT_SCHEMA, get_settings, get_test_contact, validate_schema
 
 SEED = 42
 N_CUSTOMERS = 200
@@ -37,6 +42,7 @@ WINDOW_END = datetime(2026, 11, 28, 23, 59, 59, tzinfo=IST)
 
 IFSC_PREFIX = "RIQB0"  # fictional bank code, not a real IFSC
 SCHEMA_SQL = Path(__file__).parent / "sql" / "schema.sql"
+ANSWER_KEY_SQL = Path(__file__).parent / "sql" / "answer_key.sql"
 PAISE = Decimal("0.01")
 
 # Non-EMI channel weights for the "filler" transactions.
@@ -46,9 +52,12 @@ LOAN_TERMS = {  # type: (tenure range in months, principal range in rupees, rate
     "vehicle": ((36, 84), (300_000, 1_500_000), (8.5, 11.5)),
     "home": ((120, 240), (1_500_000, 8_000_000), (8.0, 9.75)),
 }
+MIN_BALANCE_FEE = "Minimum balance non-maintenance charges"
+# Minimum balance per account type. Fees are only correct below it.
+MIN_BALANCE = {"savings": Decimal("5000.00"), "current": Decimal("10000.00")}
 FEE_TYPES = [
     ("SMS alert charges", (15, 25)),
-    ("Minimum balance non-maintenance charges", (100, 600)),
+    (MIN_BALANCE_FEE, (100, 600)),
     ("Debit card annual fee", (150, 500)),
     ("ATM decline charges (insufficient funds)", (20, 25)),
     ("Cheque book charges", (50, 150)),
@@ -298,7 +307,8 @@ def _add_filler(f: _TxnFactory, accounts: list[Account], count: int) -> None:
         if channel == "UPI":
             credit = rng.random() < 0.3
             vpa = f"{fake.first_name().lower()}{rng.randint(1, 999)}@{rng.choice(UPI_HANDLES)}"
-            status = rng.choices(["success", "failed", "pending"], weights=[94, 4, 2])[0]
+            # No "pending" here: a pending UPI debit is a planted mistake (see plant.py).
+            status = rng.choices(["success", "failed"], weights=[94, 6])[0]
             f.add(account_id=account.id, channel="UPI", direction="credit" if credit else "debit",
                   amount=random_amount(rng, 10, 25_000), status=status, counterparty=vpa,
                   description=f"UPI {'received from' if credit else 'paid to'} {vpa}", created_at=when)
@@ -316,6 +326,9 @@ def _add_filler(f: _TxnFactory, accounts: list[Account], count: int) -> None:
                   counterparty=atm_id, description=f"Cash withdrawal at {atm_id}", created_at=when)
         else:
             fee_name, (lo, hi) = rng.choice(FEE_TYPES)
+            if fee_name == MIN_BALANCE_FEE and account.balance >= MIN_BALANCE[account.account_type]:
+                # A min-balance fee on a funded account is a planted mistake, never filler.
+                fee_name, (lo, hi) = rng.choice([ft for ft in FEE_TYPES if ft[0] != MIN_BALANCE_FEE])
             f.add(account_id=account.id, channel="FEE", direction="debit",
                   amount=to_money(rng.randint(lo, hi)), status="success",
                   counterparty="Bank charges", description=fee_name, created_at=when)
@@ -351,33 +364,69 @@ def _insert(cur: psycopg.Cursor, table: str, rows: list) -> None:
             copy.write_row(astuple(row))
 
 
-def load(conn: psycopg.Connection, data: BankData, schema: str = DEFAULT_SCHEMA) -> None:
-    """Drop and recreate `schema`, then insert `data`, all in one transaction."""
-    ident = sql.Identifier(validate_schema(schema))
+def eval_schema_for(schema: str) -> str:
+    """The answer key's schema: kept apart from the bank schema the API can read."""
+    return validate_schema(f"{schema}_eval")
+
+
+def _recreate(cur: psycopg.Cursor, schema: str, ddl: Path) -> None:
+    ident = sql.Identifier(schema)
+    cur.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(ident))
+    cur.execute(sql.SQL("CREATE SCHEMA {}").format(ident))
+    cur.execute(sql.SQL("SET LOCAL search_path TO {}").format(ident))
+    cur.execute(ddl.read_text())
+
+
+def load(conn: psycopg.Connection, data: BankData, schema: str = DEFAULT_SCHEMA,
+         answer_key: list | None = None) -> None:
+    """Drop and recreate `schema` (and `<schema>_eval` when an answer key is given),
+    then insert everything, all in one transaction."""
+    validate_schema(schema)
     with conn.transaction(), conn.cursor() as cur:
-        cur.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(ident))
-        cur.execute(sql.SQL("CREATE SCHEMA {}").format(ident))
-        cur.execute(sql.SQL("SET LOCAL search_path TO {}").format(ident))
-        cur.execute(SCHEMA_SQL.read_text())
+        _recreate(cur, schema, SCHEMA_SQL)
         _insert(cur, "customers", data.customers)
         _insert(cur, "accounts", data.accounts)
         _insert(cur, "loans", data.loans)
         _insert(cur, "transactions", data.transactions)
+        if answer_key is not None:
+            _recreate(cur, eval_schema_for(schema), ANSWER_KEY_SQL)
+            _insert(cur, "answer_key", answer_key)
+
+
+def answer_key_report(conn: psycopg.Connection, schema: str = DEFAULT_SCHEMA) -> list[tuple]:
+    """Rows of (category, count, total refund, total compensation) from the answer key."""
+    stmt = sql.SQL(
+        "SELECT category, count(*), sum(refund_amount), sum(compensation_amount) "
+        "FROM {}.answer_key GROUP BY category ORDER BY category"
+    ).format(sql.Identifier(eval_schema_for(schema)))
+    return conn.execute(stmt).fetchall()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--schema", default=DEFAULT_SCHEMA)
     args = parser.parse_args()
-    data = generate()
+    import plant  # imported here because plant.py itself imports this module
+
+    email, phone = get_test_contact()
+    planted = plant.plant(generate(), plant.ContactDetails(email, phone))
+    data = planted.data
     with psycopg.connect(get_settings().database_url) as conn:
-        load(conn, data, args.schema)
+        load(conn, data, args.schema, planted.answer_key)
+        report = answer_key_report(conn, args.schema)
     print(
         f"Seeded schema {args.schema!r}: {len(data.customers)} customers, "
         f"{len(data.accounts)} accounts, {len(data.loans)} loans, "
         f"{len(data.transactions)} transactions"
     )
+    print(f"Answer key in {eval_schema_for(args.schema)!r} (test customer id {planted.test_customer_id}):")
+    print(f"  {'category':<26} {'count':>5} {'refund (Rs)':>14} {'compensation (Rs)':>18}")
+    for category, count, refund, comp in report:
+        print(f"  {category:<26} {count:>5} {refund:>14,.2f} {comp:>18,.2f}")
 
 
 if __name__ == "__main__":
+    # Register this script as "seed" so `import seed` in plant.py reuses it
+    # instead of loading a second copy of the module.
+    sys.modules.setdefault("seed", sys.modules["__main__"])
     main()

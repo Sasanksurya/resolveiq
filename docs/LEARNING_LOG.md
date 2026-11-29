@@ -158,3 +158,16 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **Q: How do you guarantee it's read-only?** In two layers: no write routes, and the database session itself is read-only, so a write raises an error in Postgres. In a real bank you'd also use a DB role with only SELECT grants.
 - **Q: How are tests isolated from real data?** They seed a separate `bank_test` schema with the same generator, run against it, then drop it.
 - **Result:** 26 pytest tests pass, and all four endpoints return seeded data from the running container.
+
+### `services/mock-bank/plant.py` and `sql/answer_key.sql`
+- **What:** Plants five kinds of known mistakes on top of the seeded bank data, 30 to 50 of each: a failed UPI debit whose refund is pending, an ATM debit where no cash came out, a duplicate card charge, an undisclosed loan fee, and a minimum-balance charge on an account that kept the minimum. It also adds one real test customer (from `TEST_CUSTOMER_EMAIL` / `TEST_CUSTOMER_PHONE`) with a failed Rs 12,000 UPI payment. Every planted transaction gets a row in `answer_key` with its correct category, refund and compensation.
+- **Why:** You can only measure the pipeline's accuracy (did it find the right transaction, category and amount owed?) against an answer you already know.
+- **Key concepts:**
+  - *RBI turnaround time (TAT):* under the 2019 circular, a failed UPI debit must be reversed by T+1 and an ATM debit with no cash by T+5 (T = transaction date, calendar days). After that the bank owes Rs 100 for every day of delay. `delay_days = max(0, (as_of − T) − TAT)`.
+  - *Fixed "as of" date:* refunds are still pending, so the delay is counted up to `AS_OF_DATE = 2026-11-28` instead of today. Otherwise the answer key would change every day.
+  - *Separate random stream:* planting uses its own `Random(42)`, so the 5,000 base rows stay byte-identical and planted rows are appended after them.
+  - *Answer key in a separate schema (`bank_eval`):* the API's connections can only see `bank`, so the system being evaluated can't peek at the answers. Caveat: the same DB user could still read it with a fully qualified name. Real isolation would need a separate read-only DB role.
+  - *No look-alikes in the filler:* the base generator no longer creates pending UPI debits or min-balance fees on funded accounts. Otherwise there would be real mistakes with no answer-key row.
+
+### `services/mock-bank/tests/test_planted.py`
+- **What:** Checks the compensation maths at the edges (reversed on the deadline day = Rs 0, one day late = Rs 100, across February and year end). Checks that every mistake type appears 30 to 50 times and that each answer-key row matches its transaction. Checks the test customer's Rs 12,000 refund + Rs 700 compensation, that planting is deterministic, and that the counts per category in the database match Python. Checks that the API connection can't see `answer_key`.

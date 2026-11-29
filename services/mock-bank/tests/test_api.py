@@ -15,18 +15,18 @@ def test_health(client: TestClient) -> None:
     assert resp.json() == {"status": "ok", "db": "ok"}
 
 
-def test_get_customer_returns_seeded_row(client: TestClient, data: seed.BankData) -> None:
-    expected = data.customers[0]
+def test_get_customer_returns_seeded_row(client: TestClient, seeded_data: seed.BankData) -> None:
+    expected = seeded_data.customers[0]
     body = client.get(f"/customers/{expected.id}").json()
     assert body["full_name"] == expected.full_name
     assert body["pan"] == expected.pan
     assert [a["id"] for a in body["accounts"]] == [
-        a.id for a in data.accounts if a.customer_id == expected.id
+        a.id for a in seeded_data.accounts if a.customer_id == expected.id
     ]
 
 
-def test_customer_includes_loans(client: TestClient, data: seed.BankData) -> None:
-    loan = data.loans[0]
+def test_customer_includes_loans(client: TestClient, seeded_data: seed.BankData) -> None:
+    loan = seeded_data.loans[0]
     body = client.get(f"/customers/{loan.customer_id}").json()
     returned = {item["loan_number"]: item for item in body["loans"]}
     assert Decimal(returned[loan.loan_number]["emi_amount"]) == loan.emi_amount
@@ -36,17 +36,17 @@ def test_unknown_customer_is_404(client: TestClient) -> None:
     assert client.get("/customers/999999").status_code == 404
 
 
-def test_account_transactions_newest_first(client: TestClient, data: seed.BankData) -> None:
-    account_id = data.transactions[0].account_id
-    expected_total = sum(1 for t in data.transactions if t.account_id == account_id)
+def test_account_transactions_newest_first(client: TestClient, seeded_data: seed.BankData) -> None:
+    account_id = seeded_data.transactions[0].account_id
+    expected_total = sum(1 for t in seeded_data.transactions if t.account_id == account_id)
     body = client.get(f"/accounts/{account_id}/transactions", params={"limit": 500}).json()
     assert body["total"] == expected_total == len(body["items"])
     times = [item["created_at"] for item in body["items"]]
     assert times == sorted(times, reverse=True)
 
 
-def test_account_transactions_pagination(client: TestClient, data: seed.BankData) -> None:
-    account_id = data.transactions[0].account_id
+def test_account_transactions_pagination(client: TestClient, seeded_data: seed.BankData) -> None:
+    account_id = seeded_data.transactions[0].account_id
     url = f"/accounts/{account_id}/transactions"
     first = client.get(url, params={"limit": 2, "offset": 0}).json()["items"]
     second = client.get(url, params={"limit": 2, "offset": 2}).json()["items"]
@@ -63,9 +63,9 @@ def test_unknown_account_is_404(client: TestClient) -> None:
     assert client.get("/accounts/999999/transactions").status_code == 404
 
 
-def test_get_transaction_by_ref(client: TestClient, data: seed.BankData) -> None:
+def test_get_transaction_by_ref(client: TestClient, seeded_data: seed.BankData) -> None:
     for channel in ("UPI", "ATM", "CARD", "LOAN_EMI", "FEE"):
-        txn = next(t for t in data.transactions if t.channel == channel)
+        txn = next(t for t in seeded_data.transactions if t.channel == channel)
         body = client.get(f"/transactions/{txn.txn_ref}").json()
         assert body["channel"] == channel
         assert Decimal(body["amount"]) == txn.amount
