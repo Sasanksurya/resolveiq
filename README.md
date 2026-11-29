@@ -126,6 +126,20 @@ curl -s -X POST http://127.0.0.1:8000/v1/cases/RIQ-10001/approve -H "Authorizati
 
 OpenAPI docs: <http://127.0.0.1:8000/docs>. Ports (all bound to 127.0.0.1): gateway 8000, mock bank 8001, ml-service 8002.
 
+## Analyst console (Stage 4, Session 5)
+
+`frontend/` is a React + TypeScript console: log in, list cases (status, RBI category, urgency, age, RBI deadline), open a case (redacted complaint, classification, verified facts computed by code, retrieved clauses, editable draft, audit trail) and approve, edit or escalate. "File a complaint (customer view)" posts through the dev server, which adds the bank API key server-side; the browser never holds it.
+
+```bash
+cd frontend && npm install && npm test
+```
+
+```bash
+cd frontend && npm run dev
+```
+
+Then open <http://127.0.0.1:5173> (gateway on :8000 must be running). After a gateway API change, regenerate the types with `npm run api:types`. After `npm run build`, `npm run check:bundle` fails if any secret from `.env` is in `dist/`.
+
 ## Status
 
 Stage 3 (classifier) is done for models (a) and (b); model (c), Groq zero-shot, resumes on its 500-row sample when the free-tier daily quota frees up. Duplicate-detection tuning (200 labelled pairs) is still open.

@@ -498,3 +498,16 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **Bank text is personal data too.** Verify copied the bank's transaction description ("UPI paid to someone@oksbi") into its facts, which are stored, audited and checkpointed. The complaint text was redacted, but this third-party UPI ID wasn't. `verify._safe()` now redacts bank descriptions. The gateway's fake bank uses a real-looking UPI ID so the "no raw PII anywhere" test covers it; the test was confirmed to fail on the old code.
 - **uv's cache was baked into the images** (1.6 GB in ml-service). `UV_NO_CACHE=1` in the Dockerfiles: ml-service 5.03 → 2.87 GB, gateway 1.37 → 0.87 GB.
 - **Shell pitfall:** `cmd <<EOF 3<&0` makes fd 3 a copy of the heredoc, not of the pipe, so a password piped that way arrives empty. Pass secrets on stdin to a script *file*, and assert their length before using them.
+
+---
+
+## 2026-11-29 · Stage 4 Session 5: React analyst console (`frontend/`)
+
+- **`package.json`, `tsconfig.json`, `index.html`, `vite.config.ts`, `.gitignore`:** Vite + React 19 + TypeScript 5.9 (7.x isn't supported by openapi-typescript yet) + Tailwind 4. The dev server proxies `/v1` to the gateway, and proxies `/intake/complaints` to `/v1/complaints` while adding `X-API-Key` in Node. *Key concept:* a secret read without the `VITE_` prefix never reaches the browser bundle.
+- **`openapi.json`, `src/api/schema.d.ts`:** the gateway's OpenAPI schema (`app.export_openapi`) and TypeScript types generated from it (`npm run api:types`). A gateway change then shows up as a type error.
+- **`src/api/client.ts`:** a small typed `fetch` client. Money stays a string, and 401 logs you out.
+- **`src/auth.tsx`:** login state (JWT in memory + sessionStorage, dropped on expiry or 401) and `RequireAuth`, which redirects to /login and back.
+- **`src/components/ui.tsx`, `src/components/FactsTable.tsx`:** status badge, cards, text helpers, and the verified-facts table that shows server-computed amounts as given and never calculates.
+- **`src/pages/*.tsx`, `src/App.tsx`, `src/main.tsx`, `src/index.css`:** the Login, Cases, Case detail and File-a-complaint pages, plus routing. One Idempotency-Key is kept per complaint until it succeeds, so a retry never makes two cases.
+- **`src/test/*`:** 9 vitest + Testing Library tests: amounts shown as given, no number conversion anywhere in the source, the login redirect, approve buttons disabled while pending, guardrail errors on edit, and intake headers (an Idempotency-Key, no API key, the same key on retry).
+- **`scripts/check-bundle.mjs`:** fails if any secret from `.env` appears in `dist/`. It was confirmed to fail when a key is planted.
