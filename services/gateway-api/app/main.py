@@ -1,0 +1,204 @@
+"""ResolveIQ gateway API.
+
+Bank side (X-API-Key):   POST /v1/complaints  (Idempotency-Key header, 202 + case_id)
+Console side (JWT):      GET /v1/cases, GET /v1/cases/{id},
+                         POST /v1/cases/{id}/approve | edit | escalate
+                         POST /v1/auth/login
+Ops:                     GET /health, OpenAPI at /docs
+
+Complaint text is redacted here, before it is stored or the pipeline sees it.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, status
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
+
+from app import auth
+from app.auth import User, require_bank_client, require_user
+from app.config import Settings, get_settings
+from app.db import CaseRepo, make_checkpointer_pool, make_pool
+from app.models import (CaseDetail, CaseSummary, ComplaintAccepted, ComplaintIn, DecisionOut, EditIn,
+                        EscalateIn, LoginIn, Status, Token)
+from app.runner import NotWaiting, Pipeline
+from riq_pipeline import guardrails
+from riq_pipeline.guardrails import DraftFacts
+from riq_pipeline.redact import redact
+
+log = logging.getLogger(__name__)
+
+
+def _api_key_or_ip(request: Request) -> str:
+    key = request.headers.get("x-api-key")
+    return "key:" + hashlib.sha256(key.encode()).hexdigest()[:16] if key else get_remote_address(request)
+
+
+def body_hash(body: ComplaintIn) -> str:
+    return hashlib.sha256(json.dumps(body.model_dump(), sort_keys=True).encode()).hexdigest()
+
+
+def build_pipeline(settings: Settings, repo: CaseRepo, checkpointer) -> Pipeline:
+    from riq_pipeline.bank_client import BankClient
+    from riq_pipeline.llm import LLMChain
+    from riq_pipeline.ml_client import MLClient
+
+    return Pipeline(repo, BankClient.from_env(), MLClient.from_env(), LLMChain.from_env(), checkpointer)
+
+
+def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline) -> FastAPI:
+    settings = settings or get_settings()
+    limiter = Limiter(key_func=_api_key_or_ip)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        from langgraph.checkpoint.postgres import PostgresSaver
+
+        pool, cp_pool = make_pool(settings.app_database_url), make_checkpointer_pool(settings.app_database_url)
+        pool.open(wait=True, timeout=30)
+        cp_pool.open(wait=True, timeout=30)
+        try:
+            app.state.repo = CaseRepo(pool)
+            app.state.pipeline = pipeline_factory(settings, app.state.repo, PostgresSaver(cp_pool))
+            yield
+        finally:
+            cp_pool.close()
+            pool.close()
+
+    app = FastAPI(title="ResolveIQ Gateway", version="0.1.0", lifespan=lifespan,
+                  description="Complaint intake for banks, and the analyst case API. Simulated data only.")
+    app.state.settings = settings
+    app.state.limiter = limiter
+    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+    def repo_of(request: Request) -> CaseRepo:
+        return request.app.state.repo
+
+    def pipeline_of(request: Request) -> Pipeline:
+        return request.app.state.pipeline
+
+    # ---------- ops ----------
+
+    @app.get("/health")
+    def health(request: Request) -> dict:
+        with repo_of(request).pool.connection() as conn:
+            conn.execute("SELECT 1")
+        return {"status": "ok", "db": "ok"}
+
+    # ---------- bank side ----------
+
+    @app.post("/v1/complaints", status_code=status.HTTP_202_ACCEPTED, response_model=ComplaintAccepted)
+    @limiter.limit(settings.rate_complaints)
+    def file_complaint(request: Request, body: ComplaintIn, background: BackgroundTasks,
+                       client: Annotated[str, Depends(require_bank_client)],
+                       idempotency_key: Annotated[str, Header(min_length=8, max_length=128)]) -> ComplaintAccepted:
+        repo, digest = repo_of(request), body_hash(body)
+        seen = repo.find_idempotent(client, idempotency_key)
+        if seen:
+            return _replay(repo, seen, digest)
+        redacted = redact(body.text)
+        case_id, created = repo.create_case(client, idempotency_key, digest, body.customer_id, body.txn_ref,
+                                            redacted.text, redacted.counts)
+        if not created:
+            return _replay(repo, repo.find_idempotent(client, idempotency_key), digest)
+        case = repo.get(case_id)
+        background.add_task(pipeline_of(request).start, case_id, body.customer_id, body.txn_ref, redacted.text,
+                            case["created_at"].isoformat())
+        return ComplaintAccepted(case_id=case_id, status="received")
+
+    def _replay(repo: CaseRepo, seen: dict, digest: str) -> ComplaintAccepted:
+        if seen["body_sha256"] != digest:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Idempotency-Key was already used with a different body")
+        case = repo.get(seen["case_id"])
+        return ComplaintAccepted(case_id=seen["case_id"], status=case["status"], duplicate_request=True)
+
+    # ---------- console side ----------
+
+    @app.post("/v1/auth/login", response_model=Token)
+    @limiter.limit(settings.rate_login)
+    def login(request: Request, body: LoginIn) -> Token:
+        user = auth.authenticate(settings, body.username, body.password)
+        if user is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "wrong username or password")
+        return Token(access_token=auth.issue_token(settings, user), role=user.role,
+                     expires_in=settings.jwt_minutes * 60)
+
+    @app.get("/v1/cases", response_model=list[CaseSummary])
+    def list_cases(request: Request, user: Annotated[User, Depends(require_user)],
+                   status_filter: Annotated[Status | None, Query(alias="status")] = None,
+                   limit: Annotated[int, Query(ge=1, le=200)] = 50) -> list[dict]:
+        return repo_of(request).list(status_filter, limit)
+
+    @app.get("/v1/cases/{case_id}", response_model=CaseDetail)
+    def get_case(case_id: str, request: Request, user: Annotated[User, Depends(require_user)]) -> dict:
+        return _case_or_404(repo_of(request), case_id)
+
+    @app.post("/v1/cases/{case_id}/approve", response_model=DecisionOut)
+    def approve(case_id: str, request: Request, user: Annotated[User, Depends(require_user)]) -> DecisionOut:
+        case = _case_or_404(repo_of(request), case_id)
+        _require_status(case, {"awaiting_approval"})
+        body = (case.get("draft") or {}).get("draft", {}).get("body")
+        return _decide(request, case_id, {"action": "approve", "by": user.username, "body": body})
+
+    @app.post("/v1/cases/{case_id}/edit", response_model=DecisionOut)
+    def edit(case_id: str, request: Request, payload: EditIn,
+             user: Annotated[User, Depends(require_user)]) -> DecisionOut:
+        case = _case_or_404(repo_of(request), case_id)
+        _require_status(case, {"awaiting_approval", "needs_human"})
+        errors = check_edited_reply(case, payload.body)
+        if errors:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, {"guardrail_errors": errors})
+        return _decide(request, case_id, {"action": "edit", "by": user.username, "body": payload.body})
+
+    @app.post("/v1/cases/{case_id}/escalate", response_model=DecisionOut)
+    def escalate(case_id: str, request: Request, user: Annotated[User, Depends(require_user)],
+                 payload: EscalateIn | None = None) -> DecisionOut:
+        case = _case_or_404(repo_of(request), case_id)
+        _require_status(case, {"awaiting_approval", "needs_human"})
+        note = payload.note if payload else None
+        return _decide(request, case_id, {"action": "escalate", "by": user.username, "note": note})
+
+    def _decide(request: Request, case_id: str, decision: dict) -> DecisionOut:
+        try:
+            pipeline_of(request).decide(case_id, decision)
+        except NotWaiting:
+            raise HTTPException(status.HTTP_409_CONFLICT, "case is not waiting for a decision") from None
+        return DecisionOut(case_id=case_id, status=repo_of(request).get(case_id)["status"])
+
+    return app
+
+
+def _case_or_404(repo: CaseRepo, case_id: str) -> dict:
+    case = repo.get(case_id)
+    if case is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "case not found")
+    return case
+
+
+def _require_status(case: dict, allowed: set[str]) -> None:
+    if case["status"] not in allowed:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            f"case is {case['status']}; this action needs {' or '.join(sorted(allowed))}")
+
+
+def check_edited_reply(case: dict, body: str) -> list[str]:
+    """An analyst's text gets the same checks as an LLM draft when code-computed facts exist."""
+    draft_result = case.get("draft") or {}
+    facts = draft_result.get("facts")
+    if not facts:
+        return guardrails.pii_errors(body)
+    retrieval = case.get("retrieval") or {}
+    clauses = list(retrieval.get("clauses", [])) + ([retrieval["escalation"]] if retrieval.get("escalation") else [])
+    ids = [c["id"] for c in clauses]
+    citations = (draft_result.get("draft") or {}).get("citations") or ids[:1]
+    parsed = DraftFacts.model_validate(facts)
+    return guardrails.check([body], citations, parsed.credit_by, parsed, ids, [c["text"] for c in clauses])
+
