@@ -68,6 +68,9 @@ def get_settings() -> Settings:
         user = os.environ.get(f"{role.upper()}_USERNAME", "").strip()
         hashed = os.environ.get(f"{role.upper()}_PASSWORD_HASH", "").strip()
         if user and hashed:
+            if not hashed.startswith("$argon2"):
+                raise RuntimeError(f"{role.upper()}_PASSWORD_HASH is not an argon2 hash. Make one with "
+                                   "`uv run python -m app.hash_password` and wrap it in single quotes in .env")
             accounts.append(Account(user, hashed, role))
     if not accounts:
         raise RuntimeError("set ANALYST_USERNAME / ANALYST_PASSWORD_HASH (see .env.example)")

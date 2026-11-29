@@ -72,7 +72,9 @@ def load_classifier(uri: str | None = None) -> LoadedClassifier:
     wrapper = pyfunc.unwrap_python_model()
     if getattr(wrapper, "kind", None) != "tfidf_logreg":
         raise RuntimeError(f"{uri} is not the TF-IDF model; /classify needs predict_proba on raw text")
-    version = getattr(pyfunc.metadata, "model_version", None) or _registry_version(uri)
+    # A plain folder path (as in Docker) has no registry; CLASSIFIER_MODEL_VERSION labels it.
+    version = (os.environ.get("CLASSIFIER_MODEL_VERSION") or getattr(pyfunc.metadata, "model_version", None)
+               or (_registry_version(uri) if uri.startswith("models:/") else None))
     log.info("Loaded classifier %s (version %s)", uri, version)
     return LoadedClassifier(model=wrapper.model, uri=uri, version=str(version) if version else None)
 

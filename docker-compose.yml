@@ -36,5 +36,68 @@ services:
     ports:
       - "127.0.0.1:${MOCK_BANK_PORT:-8001}:8000"
 
+  ml-service:
+    build:
+      context: .
+      dockerfile: services/ml-service/Dockerfile
+    container_name: resolveiq-ml-service
+    restart: unless-stopped
+    environment:
+      # The MLflow registry stores absolute host paths, so the container loads the
+      # registered model by its folder (mounted read-only below).
+      CLASSIFIER_MODEL_URI: ${CLASSIFIER_MODEL_PATH:?set CLASSIFIER_MODEL_PATH in .env}
+      CLASSIFIER_MODEL_VERSION: ${CLASSIFIER_MODEL_VERSION:-}
+      RERANK_MODEL: ${RERANK_MODEL:-cross-encoder/ms-marco-MiniLM-L-6-v2}
+      ML_PRELOAD: "1"
+    volumes:
+      - ./services/ml-service/artifacts:/srv/services/ml-service/artifacts:ro
+      - hf-cache:/cache/hf          # MiniLM + cross-encoder, downloaded once
+    ports:
+      - "127.0.0.1:${ML_SERVICE_PORT:-8002}:8000"
+
+  gateway-api:
+    build:
+      context: .
+      dockerfile: services/gateway-api/Dockerfile
+    container_name: resolveiq-gateway-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      mock-bank:
+        condition: service_healthy
+      ml-service:
+        condition: service_healthy
+    environment:
+      # Logs in as the app role created by `uv run python -m app.migrate`, never as admin.
+      APP_DATABASE_URL: postgresql://${RIQ_APP_DB_USER:?set RIQ_APP_DB_USER in .env}:${RIQ_APP_DB_PASSWORD:?set RIQ_APP_DB_PASSWORD in .env}@db:5432/${POSTGRES_DB}
+      RIQ_APP_DB_USER: ${RIQ_APP_DB_USER}
+      RIQ_APP_DB_PASSWORD: ${RIQ_APP_DB_PASSWORD}
+      MOCK_BANK_URL: http://mock-bank:8000
+      ML_SERVICE_URL: http://ml-service:8000
+      ML_SERVICE_TIMEOUT_S: ${ML_SERVICE_TIMEOUT_S:-30}
+      BANK_API_KEY: ${BANK_API_KEY:?set BANK_API_KEY in .env}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      ANALYST_USERNAME: ${ANALYST_USERNAME:?set ANALYST_USERNAME in .env}
+      ANALYST_PASSWORD_HASH: ${ANALYST_PASSWORD_HASH:?set ANALYST_PASSWORD_HASH in .env}
+      MANAGER_USERNAME: ${MANAGER_USERNAME:-}
+      MANAGER_PASSWORD_HASH: ${MANAGER_PASSWORD_HASH:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:?set GROQ_API_KEY in .env}
+      GROQ_MODEL: ${GROQ_MODEL:-qwen/qwen3.8-27b}
+      GROQ_FALLBACK_MODEL: ${GROQ_FALLBACK_MODEL:-openai/gpt-oss-20b}
+      GROQ_TIMEOUT_S: ${GROQ_TIMEOUT_S:-10}
+      CLASSIFIER_CONFIDENCE_THRESHOLD: ${CLASSIFIER_CONFIDENCE_THRESHOLD:-0.75}
+      DEDUP_WINDOW_DAYS: ${DEDUP_WINDOW_DAYS:-7}
+      DEDUP_SIM_THRESHOLD: ${DEDUP_SIM_THRESHOLD:-0.85}
+      RETRIEVE_TOP_K: ${RETRIEVE_TOP_K:-3}
+      REFUND_CREDIT_DAYS: ${REFUND_CREDIT_DAYS:-1}
+      # Empty = today in IST. Set 2026-11-28 to match the mock bank's answer key.
+      VERIFY_AS_OF_DATE: ${VERIFY_AS_OF_DATE:-}
+      RATE_LIMIT_COMPLAINTS: ${RATE_LIMIT_COMPLAINTS:-30/minute}
+      RATE_LIMIT_LOGIN: ${RATE_LIMIT_LOGIN:-5/minute}
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8000}:8000"
+
 volumes:
   pgdata:
+  hf-cache:

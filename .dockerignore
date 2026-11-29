@@ -1,0 +1,16 @@
+# Build context is the repo root (images need config/ and sibling services).
+# Keep secrets, data, model artifacts and local environments out of every image.
+.env
+.env.*
+!.env.example
+.git
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/*.pyc
+data/
+services/ml-service/artifacts/
+frontend/
+docs/
+pipelines/
+sql/analysis/output/
