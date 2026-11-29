@@ -9,6 +9,11 @@ from fastapi.testclient import TestClient
 from ml_service.api import MAX_EMBED_BATCH, LoadedClassifier, create_app
 from ml_service.tracking import ARTIFACTS
 
+@pytest.fixture(autouse=True)
+def no_preload(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ML_PRELOAD", "0")  # tests load only the models they use
+
+
 UPI_TEXT = ("On 20 Nov 2026 I paid Rs 12,000 by UPI. The money was debited from my account "
             "but the merchant says it never arrived and it is still not refunded.")
 

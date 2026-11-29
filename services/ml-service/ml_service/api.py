@@ -6,8 +6,8 @@ POST /rerank    -> cross-encoder relevance scores for (query, passage) pairs
 GET  /health
 
 The classifier is the registered MLflow model (TF-IDF + logistic regression from
-Stage 3), loaded once at startup. MiniLM is loaded on the first /embed call, so
-torch only costs memory when something needs vectors.
+Stage 3), loaded once at startup. MiniLM and the cross-encoder are loaded at startup
+(set ML_PRELOAD=0 to load them on first use instead).
 
 Run locally:  uv run uvicorn ml_service.api:app --port 8002
 """
@@ -97,12 +97,17 @@ class LazyEmbedder:
         self._encoder = None
         self._lock = threading.Lock()
 
-    def encode(self, texts: Sequence[str]):
-        with self._lock:
+    def load(self) -> None:
+        with self._lock:  # the model itself loads under the lock, so two first calls load it once
             if self._encoder is None:
                 from ml_service.models import Encoder
 
-                self._encoder = Encoder(self.model_name)
+                encoder = Encoder(self.model_name)
+                _ = encoder.model
+                self._encoder = encoder
+
+    def encode(self, texts: Sequence[str]):
+        self.load()
         return self._encoder.encode(list(texts))  # no cache name: nothing is written to disk
 
 
@@ -120,13 +125,18 @@ class LazyReranker:
         self._model = None
         self._lock = threading.Lock()
 
-    def score(self, query: str, passages: Sequence[str]) -> list[float]:
+    def load(self) -> None:
         with self._lock:
             if self._model is None:
                 from sentence_transformers import CrossEncoder
 
                 log.info("Loading reranker %s", self.model_name)
-                self._model = CrossEncoder(self.model_name, device="cpu")
+                model = CrossEncoder(self.model_name, device="cpu")
+                model.predict([("warm", "up")])  # first predict is slow; pay it at load time
+                self._model = model
+
+    def score(self, query: str, passages: Sequence[str]) -> list[float]:
+        self.load()
         return [float(s) for s in self._model.predict([(query, p) for p in passages])]
 
 
@@ -188,6 +198,12 @@ def create_app(classifier: LoadedClassifier | None = None, embedder: Embedder | 
         app.state.classifier = classifier or load_classifier()
         app.state.embedder = embedder or LazyEmbedder()
         app.state.reranker = reranker or LazyReranker()
+        if os.environ.get("ML_PRELOAD", "1") != "0":
+            # Every pipeline run embeds and reranks, so load both now rather than
+            # making the first complaint wait (cold start is longer than a 10 s client timeout).
+            for model in (app.state.embedder, app.state.reranker):
+                if hasattr(model, "load"):
+                    model.load()
         yield
 
     app = FastAPI(title="ResolveIQ ml-service", version="0.1.0", lifespan=lifespan,
