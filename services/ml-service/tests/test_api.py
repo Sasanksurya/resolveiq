@@ -5,9 +5,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-
 from ml_service.api import MAX_EMBED_BATCH, LoadedClassifier, create_app
 from ml_service.tracking import ARTIFACTS
+
 
 @pytest.fixture(autouse=True)
 def no_preload(monkeypatch: pytest.MonkeyPatch) -> None:

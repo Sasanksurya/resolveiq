@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import ingest_cfpb as ic
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-
-import ingest_cfpb as ic
 
 # Column names exactly as they appear in the Hugging Face snapshot
 SOURCE_COLUMNS = [

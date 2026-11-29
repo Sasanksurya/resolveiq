@@ -6,12 +6,12 @@ import os
 
 import httpx
 import pytest
-
 from riq_pipeline.ml_client import MLClient, MLServiceError
 from riq_pipeline.rbi_clauses import Clause, load_clauses
 from riq_pipeline.redact import redact
-from riq_pipeline.retrieve import (ESCALATION_ID, allowed_rules, bm25_ranking, build_query, retrieve, rrf)
+from riq_pipeline.retrieve import ESCALATION_ID, allowed_rules, bm25_ranking, build_query, retrieve, rrf
 from riq_pipeline.schemas import MistakeType as M
+
 from tests.fixtures import complaint
 
 

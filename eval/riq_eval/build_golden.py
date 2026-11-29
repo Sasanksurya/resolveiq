@@ -418,8 +418,7 @@ def summary(cases: list[GoldenCase]) -> str:
     lines.append("expected status: " + ", ".join(
         f"{g} {n}" for g, n in sorted(Counter(str(c.expected.status) for c in cases).items())))
     lines.append("dedup: " + ", ".join(f"{g} {n}" for g, n in sorted(Counter(str(c.expected.dedup) for c in cases).items())))
-    lines.append("ref given: api {} / text-or-none {}".format(sum(1 for c in cases if c.txn_ref),
-                                                              sum(1 for c in cases if not c.txn_ref)))
+    lines.append(f"ref given: api {sum(1 for c in cases if c.txn_ref)} / text-or-none {sum(1 for c in cases if not c.txn_ref)}")
     lines.append("llm_subset: " + ", ".join(
         f"{g} {n}" for g, n in sorted(Counter(c.group for c in cases if c.llm_subset).items())))
     return "\n".join(lines)

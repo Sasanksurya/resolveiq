@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections import Counter
 
 import pytest
-
 from riq_eval import dedup_label as L
 from riq_eval import dedup_tune as tune
 from riq_eval.dedup_pairs import Pair, read_pairs

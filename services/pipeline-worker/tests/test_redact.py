@@ -1,9 +1,9 @@
 """Redaction: every PII type in the 20 fixtures goes; amounts, dates and refs stay."""
 
 import pytest
-
 from riq_pipeline import signals
 from riq_pipeline.redact import PLACEHOLDER_RE, redact, verhoeff_valid
+
 from tests.fixtures import complaint, complaints
 
 IDS = [c["id"] for c in complaints()]

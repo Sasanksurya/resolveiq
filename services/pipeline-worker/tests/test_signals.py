@@ -4,7 +4,6 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-
 from riq_pipeline import signals
 from riq_pipeline.schemas import MistakeType as M
 

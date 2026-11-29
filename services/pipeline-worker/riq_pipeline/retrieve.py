@@ -27,8 +27,8 @@ from typing import Protocol
 
 import numpy as np
 import psycopg
-from psycopg.rows import tuple_row
 import yaml
+from psycopg.rows import tuple_row
 from pydantic import BaseModel, Field
 from rank_bm25 import BM25Okapi
 

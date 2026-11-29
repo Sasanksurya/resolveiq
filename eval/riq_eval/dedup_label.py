@@ -19,7 +19,7 @@ import csv
 import random
 import sys
 import textwrap
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from riq_eval.dedup_pairs import DEDUP_DIR, Pair, read_pairs
@@ -44,7 +44,7 @@ def append_label(pair_id: str, label: str, path: Path = LABELS_PATH) -> None:
         if new:
             writer.writeheader()
         writer.writerow({"pair_id": pair_id, "label": label,
-                         "labelled_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+                         "labelled_at": datetime.now(UTC).isoformat(timespec="seconds")})
 
 
 def label_order(pairs: list[Pair], seed: int = 11) -> list[Pair]:

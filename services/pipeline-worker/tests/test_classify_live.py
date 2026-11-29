@@ -10,13 +10,13 @@ import os
 
 import httpx
 import pytest
-
 from riq_pipeline.classify import classify
 from riq_pipeline.config import load_env
 from riq_pipeline.llm import GroqLLM
 from riq_pipeline.ml_client import MLClient
 from riq_pipeline.redact import redact
 from riq_pipeline.schemas import MistakeType
+
 from tests.fixtures import complaint
 
 pytestmark = [pytest.mark.live, pytest.mark.skipif(os.environ.get("RUN_LIVE_LLM") != "1",

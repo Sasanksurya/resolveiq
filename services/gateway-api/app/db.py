@@ -12,7 +12,6 @@ from pgvector.psycopg import register_vector
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
-
 from riq_pipeline.dedup import CaseRef
 
 STATUS_ACTIONS = {"awaiting_approval", "needs_human", "approved", "edited_and_approved", "escalated"}

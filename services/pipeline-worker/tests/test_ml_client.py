@@ -3,7 +3,6 @@
 import httpx
 import pytest
 import respx
-
 from riq_pipeline.ml_client import MLClient, MLServiceError
 
 BASE = "http://ml.test"

@@ -19,7 +19,7 @@ from riq_pipeline import guardrails, money
 from riq_pipeline.guardrails import DraftFacts
 from riq_pipeline.llm import LLMFailed, StructuredLLM
 from riq_pipeline.redact import RedactedText
-from riq_pipeline.retrieve import RetrievedClause, Retrieval
+from riq_pipeline.retrieve import Retrieval, RetrievedClause
 from riq_pipeline.schemas import VerifiedFacts
 
 

@@ -7,10 +7,20 @@ from datetime import UTC, datetime, timedelta
 import jwt
 import psycopg
 import pytest
-
 from riq_pipeline.llm import ManualReplyNeeded
-from tests.conftest import (BANK_KEY, PASSWORD, TEST_ROLE, TEST_ROLE_PW, UPI_TEXT, FakeBank, FakeLLM, file,
-                            login, make_client)
+
+from tests.conftest import (
+    BANK_KEY,
+    PASSWORD,
+    TEST_ROLE,
+    TEST_ROLE_PW,
+    UPI_TEXT,
+    FakeBank,
+    FakeLLM,
+    file,
+    login,
+    make_client,
+)
 
 
 def case(client, case_id, headers):

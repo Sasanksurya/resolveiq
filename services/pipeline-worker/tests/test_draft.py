@@ -9,8 +9,9 @@ from riq_pipeline.draft import Draft, draft_reply
 from riq_pipeline.llm import ManualReplyNeeded
 from riq_pipeline.rbi_clauses import load_clauses
 from riq_pipeline.redact import redact
-from riq_pipeline.retrieve import RetrievedClause, Retrieval
+from riq_pipeline.retrieve import Retrieval, RetrievedClause
 from riq_pipeline.schemas import MistakeType, VerifiedFacts
+
 from tests.fixtures import complaint
 
 VERIFIED = VerifiedFacts(verified=True, customer_id=201, mistake_type=MistakeType.UPI_FAILED_NO_CREDIT,

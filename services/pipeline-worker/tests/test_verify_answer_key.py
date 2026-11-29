@@ -15,7 +15,6 @@ from decimal import Decimal
 
 import httpx
 import pytest
-
 from riq_pipeline.bank_client import BankClient
 from riq_pipeline.config import load_env
 from riq_pipeline.schemas import MistakeType

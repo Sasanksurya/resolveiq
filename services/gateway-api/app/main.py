@@ -19,6 +19,9 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, status
+from riq_pipeline import guardrails
+from riq_pipeline.guardrails import DraftFacts
+from riq_pipeline.redact import redact
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
@@ -27,12 +30,19 @@ from app import auth
 from app.auth import User, require_bank_client, require_user
 from app.config import Settings, get_settings
 from app.db import CaseRepo, make_checkpointer_pool, make_pool
-from app.models import (CaseDetail, CaseSummary, ComplaintAccepted, ComplaintIn, DecisionOut, EditIn,
-                        EscalateIn, LoginIn, Status, Token)
+from app.models import (
+    CaseDetail,
+    CaseSummary,
+    ComplaintAccepted,
+    ComplaintIn,
+    DecisionOut,
+    EditIn,
+    EscalateIn,
+    LoginIn,
+    Status,
+    Token,
+)
 from app.runner import NotWaiting, Pipeline
-from riq_pipeline import guardrails
-from riq_pipeline.guardrails import DraftFacts
-from riq_pipeline.redact import redact
 
 log = logging.getLogger(__name__)
 

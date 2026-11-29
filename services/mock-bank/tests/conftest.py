@@ -4,15 +4,14 @@ Seeding uses the admin DATABASE_URL; the API under test logs in as the read-only
 
 from collections.abc import Iterator
 
+import plant
 import psycopg
 import pytest
-from fastapi.testclient import TestClient
-from psycopg import sql
-
-import plant
 import seed
 from app.config import ApiRole, Settings, api_database_url, get_admin_database_url, get_api_role
 from app.main import create_app
+from fastapi.testclient import TestClient
+from psycopg import sql
 
 TEST_SCHEMA = "bank_test"
 # Fake contact for tests: the real TEST_CUSTOMER_* values are never needed here.

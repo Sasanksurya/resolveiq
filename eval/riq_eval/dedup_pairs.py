@@ -173,14 +173,14 @@ def pick_cfpb(rng: random.Random) -> list[dict]:
     used: set[int] = set()
     for low, high, n in CFPB_BANDS:
         band = [(s, r) for s, r in scored if low <= s < high and not {r[0], r[1]} & used]
-        for s, r in rng.sample(band, min(n, len(band))):
+        for _score, r in rng.sample(band, min(n, len(band))):
             used |= {r[0], r[1]}
             picked.append(dict(kind="cfpb_same_company_zip", a=r[3], b=r[4], generator_label=None,
                                meta={"complaint_ids": [r[0], r[1]], "company": r[2],
                                      "band": f"{max(low, 0):.2f}-{min(high, 1):.2f}"}))
     if len(picked) < N_CFPB:  # a thin band: top up from any band
         rest = [(s, r) for s, r in scored if not {r[0], r[1]} & used]
-        for s, r in rng.sample(rest, N_CFPB - len(picked)):
+        for _score, r in rng.sample(rest, N_CFPB - len(picked)):
             used |= {r[0], r[1]}
             picked.append(dict(kind="cfpb_same_company_zip", a=r[3], b=r[4], generator_label=None,
                                meta={"complaint_ids": [r[0], r[1]], "company": r[2], "band": "top-up"}))

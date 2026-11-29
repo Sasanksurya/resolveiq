@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+from datetime import UTC
 from decimal import Decimal
 
 import pytest
 from pydantic import BaseModel
-
 from riq_eval import scorecard as sc
 from riq_eval.build_golden import read_golden
 from riq_eval.llm_cache import CachedLLM, DailyLimit, SchemaNotAllowed, cache_key
@@ -176,10 +176,10 @@ def test_draft_step_reasons_do_not_count_as_routing_reasons() -> None:
 
 
 def test_memory_cases_feed_dedup_only_the_same_customers_earlier_cases() -> None:
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     mem = sc.MemoryCases()
-    when = datetime(2026, 11, 26, tzinfo=timezone.utc)
+    when = datetime(2026, 11, 26, tzinfo=UTC)
     mem.record("G001", {"customer_id": 1, "created_at": when, "txn_refs": ["UPI1"]})
     mem.record("G002", {"customer_id": 2, "created_at": when})
     mem.record("G003", {"customer_id": 1, "created_at": when})

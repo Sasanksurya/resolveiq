@@ -1,7 +1,6 @@
 import httpx
 import pytest
 from groq import NotFoundError, RateLimitError
-
 from ml_service.llm_zero_shot import INVALID, AnswerCache, GroqZeroShot, is_daily_limit, parse_answer
 
 DAILY = "Rate limit reached for model `m` on tokens per day (TPD): Limit 200000, Used 199891"

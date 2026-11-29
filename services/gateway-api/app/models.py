@@ -6,7 +6,6 @@ from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-
 from riq_pipeline.classify import Classification
 from riq_pipeline.dedup import DedupResult
 from riq_pipeline.draft import DraftResult

@@ -1,6 +1,5 @@
 import pandas as pd
 import pytest
-
 from ml_service import llm_eval
 from ml_service.data import add_labels
 

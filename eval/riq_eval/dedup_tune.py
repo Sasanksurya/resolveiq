@@ -22,7 +22,6 @@ import random
 import sys
 from collections import Counter
 from dataclasses import asdict, dataclass
-from pathlib import Path
 
 from riq_eval.dedup_label import read_labels
 from riq_eval.dedup_pairs import DEDUP_DIR, Pair, embed_redacted, read_pairs

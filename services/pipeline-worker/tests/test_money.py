@@ -1,10 +1,9 @@
 """Money and date maths: deadlines, delay days, compensation, IST dates."""
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-
 from riq_pipeline import money
 from riq_pipeline.schemas import MistakeType
 
@@ -83,7 +82,7 @@ def test_refund_must_be_positive() -> None:
 
 def test_txn_date_uses_ist_not_utc() -> None:
     # 20:00 UTC on 19 Nov is 01:30 IST on 20 Nov.
-    assert money.txn_date_ist(datetime(2026, 11, 19, 20, 0, tzinfo=timezone.utc)) == date(2026, 11, 20)
+    assert money.txn_date_ist(datetime(2026, 11, 19, 20, 0, tzinfo=UTC)) == date(2026, 11, 20)
     # 23:59 IST stays on the same IST day.
     assert money.txn_date_ist(datetime(2026, 11, 20, 23, 59, tzinfo=money.IST)) == date(2026, 11, 20)
 
@@ -102,7 +101,7 @@ def test_as_of_date_falls_back_to_today_in_ist(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(money, "load_env", lambda: None)  # ignore any value in the local .env
     monkeypatch.delenv("VERIFY_AS_OF_DATE", raising=False)
     # 20:00 UTC on 28 Nov is already 29 Nov in India.
-    now = datetime(2026, 11, 28, 20, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 28, 20, 0, tzinfo=UTC)
     assert money.as_of_date(now) == date(2026, 11, 29)
     assert money.today_ist(now - timedelta(hours=2)) == date(2026, 11, 28)  # 23:30 IST
 

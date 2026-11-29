@@ -4,9 +4,8 @@ from decimal import Decimal
 
 import psycopg
 import pytest
-from fastapi.testclient import TestClient
-
 import seed
+from fastapi.testclient import TestClient
 
 
 def test_health(client: TestClient) -> None:

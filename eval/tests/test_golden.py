@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import random
 from collections import Counter
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
 from pydantic import ValidationError
-
 from riq_eval import build_golden as bg
 from riq_eval import templates as T
 from riq_eval.golden_schema import Expected, GoldenCase
@@ -146,7 +145,7 @@ def test_check_passes_and_catches_a_wrong_amount(snapshot, golden) -> None:
 @pytest.mark.integration
 def test_check_catches_a_duplicate_pointing_at_a_later_case(snapshot, golden) -> None:
     i = next(i for i, c in enumerate(golden) if c.expected.duplicate_of)
-    late = golden[i].model_copy(update={"filed_at": datetime(2020, 1, 1, tzinfo=timezone.utc)})
+    late = golden[i].model_copy(update={"filed_at": datetime(2020, 1, 1, tzinfo=UTC)})
     tampered = list(golden)
     tampered[i] = late
     assert any("not an earlier case" in p for p in bg.check(tampered, snapshot))

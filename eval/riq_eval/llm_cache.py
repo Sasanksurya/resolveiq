@@ -25,12 +25,11 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel
-
 from riq_pipeline.llm import LLMFailed, StructuredLLM
 from riq_pipeline.redact import RedactedText
 
@@ -119,7 +118,7 @@ class CachedLLM:
     def _store(self, key: str, kind: str, phash: str, answer: BaseModel) -> None:
         row = {"key": key, "model": self.name, "schema": kind, "prompt_hash": phash,
                "answer": answer.model_dump(mode="json"),
-               "cached_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+               "cached_at": datetime.now(UTC).isoformat(timespec="seconds")}
         self.answers[key] = row
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as f:

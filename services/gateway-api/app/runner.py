@@ -7,10 +7,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from langgraph.types import Command
-
-from app.db import CaseRepo
 from riq_pipeline.graph import PipelineDeps, build_graph, thread
 from riq_pipeline.retrieve import PgChunkStore
+
+from app.db import CaseRepo
 
 log = logging.getLogger(__name__)
 

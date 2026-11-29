@@ -33,6 +33,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -105,7 +106,6 @@ def host_env() -> None:
 class Runner:
     def __init__(self, llm, ml=None, bank=None, chunk_store=None) -> None:
         from langgraph.checkpoint.memory import InMemorySaver
-
         from riq_pipeline.graph import PipelineDeps, build_graph
 
         self.llm = llm
@@ -132,9 +132,9 @@ class Runner:
     @staticmethod
     def _chunk_store():
         import psycopg
+        from riq_pipeline.retrieve import PgChunkStore
 
         from riq_eval.bank_snapshot import database_url
-        from riq_pipeline.retrieve import PgChunkStore
 
         @contextmanager
         def store() -> Iterator[PgChunkStore]:
@@ -365,8 +365,9 @@ def render(result: dict) -> str:
 
 
 def build_llm(fill: bool, max_live_calls: int | None):
-    from riq_eval.llm_cache import CachedLLM
     from riq_pipeline.llm import DEFAULT_MODEL, GroqLLM
+
+    from riq_eval.llm_cache import CachedLLM
 
     model = os.environ.get("GROQ_MODEL") or DEFAULT_MODEL
     live = GroqLLM.from_env(model) if fill else None
@@ -413,9 +414,9 @@ def main(argv: list[str] | None = None) -> int:
     cases = read_golden()[: args.limit] if args.limit else read_golden()
     llm = build_llm(args.fill, args.max_live_calls)
     runner = Runner(llm)
-    from datetime import datetime, timezone
+    from datetime import datetime
 
-    run_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    run_at = datetime.now(UTC).isoformat(timespec="seconds")
     print(f"scoring {len(cases)} golden cases ({'fill' if args.fill else 'replay'} mode)")
     outcomes, stopped = run_all(cases, runner)
     result = assemble(cases, outcomes, llm, run_at)
