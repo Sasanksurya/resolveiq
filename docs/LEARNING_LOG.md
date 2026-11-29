@@ -195,3 +195,65 @@ A plain-English note for every new file: what it does, why it exists, and the ke
   - *Lookup order:* product-specific issue, then an issue that means the same for every product (e.g. credit-report errors), then the product's default.
   - *Honest gaps:* products with no Indian equivalent (US debt-settlement firms, income share agreements) are `null` with a reason, not forced into a wrong bucket. They are 114 of 100,000 complaints.
   - *Class imbalance:* 76% of the mapped complaints land in `CREDIT_INFORMATION`, which Stage 3's classifiers will need to handle (stratified splits, class weights or downsampling).
+
+---
+
+## 2026-11-29 · Stage 3: complaint classifier (`services/ml-service`)
+
+### `services/ml-service/pyproject.toml`, `.python-version`, `.gitignore`
+- **What:** A uv project pinned to Python 3.12 with the ML libraries (scikit-learn, sentence-transformers/torch, LightGBM, MLflow, Groq client, Pydantic). `.gitignore` keeps the generated `artifacts/` folder (models, embedding cache, split IDs, MLflow store) out of git.
+- **Why:** Each service has its own dependencies; 3.12 because the newest Python is too new for some ML wheels.
+
+### `ml_service/labels.py` and `tests/test_labels.py`
+- **What:** `normalise_product(product, sub_product)` turns the 14 raw CFPB product names into the 11 current ones. `rbi_category(product)` looks up the RBI category in `config/category_map.yaml`.
+- **Why:** CFPB renamed products on 2023-08-25. Without normalising, "Credit card" and "Credit card or prepaid card" would be two classes for the same thing, and the model would be punished for not guessing the date.
+- **Key concepts:**
+  - *Split by sub-product:* the old "Credit card or prepaid card" became two products, so the rule needs the sub-product (gift card → Prepaid card).
+  - *Fail loudly:* an unknown name raises an error instead of being guessed, so a future CFPB rename shows up as a failure, not as silently wrong labels.
+  - *Product-level RBI mapping only:* the map can also use the issue, but the classifier predicts the product, so only `products.<p>.default` is used.
+
+### `ml_service/data.py` and `tests/test_data.py`
+- **What:** Loads the 100k complaints from Postgres, adds clean labels, removes duplicate narratives, and makes a stratified 70/15/15 split with seed 42. The split IDs are written to `artifacts/splits/`.
+- **Why:** A fair comparison needs the same split for every model and a test set nobody tunes on.
+- **Key concepts:**
+  - *Duplicate leakage:* about a quarter of narratives are exact copies (form letters). If one copy is in train and another in test, the test score measures memory, not skill. We keep one row per distinct text (majority label).
+  - *Stratified split:* every split keeps the same class shares, which matters when one class is ~75% of the data.
+  - *Train / validation / test:* train fits the model, validation picks settings and the winner, test is scored once at the end.
+
+### `ml_service/models.py`
+- **What:** (a) TF-IDF + logistic regression, with C picked on validation. (b) MiniLM sentence embeddings + LightGBM, with early stopping on validation. Embeddings are cached to disk.
+- **Key concepts:**
+  - *TF-IDF:* a word/bigram count weighted down for common words; a strong, fast baseline for text.
+  - *Sentence embeddings:* a small transformer turns each text into 384 numbers that capture meaning; a tree model then classifies them.
+  - *`class_weight="balanced"`:* rare classes count more in the loss, which helps macro-F1.
+  - *Macro-F1:* the average F1 over classes, so a tiny class counts as much as credit reporting. Accuracy would hide failures on rare classes.
+
+### `ml_service/llm_zero_shot.py` and `tests/test_llm_zero_shot.py`
+- **What:** (c) asks an LLM on Groq (default `qwen/qwen3.8-27b`, set by `GROQ_MODEL`) to pick one product, with no training. The reply must parse into a Pydantic model whose field only allows the 11 labels; anything else counts as `INVALID` (wrong). Every answer is appended to a per-model JSONL cache (`AnswerCache`) the moment it arrives.
+- **Why:** It shows whether an LLM with no training data can compete with cheap trained models, and it's a candidate for the "second opinion" on low-confidence cases in Stage 4.
+- **Key concepts:**
+  - *Zero-shot*, *prompt injection* (the complaint sits in tags and the prompt says to ignore instructions inside it), *validate every LLM output*.
+  - *Free-tier limits are real:* the first run hit Groq's 200k tokens/day cap after 531 calls, and those answers were lost because they were only in memory. Hence the cache and resume.
+  - *Which errors mean what:* a bad key or retired model (400/401/403/404) stops the run at once. A daily-limit 429 stops it cleanly so you can resume tomorrow. Other failures aren't cached and are retried on the next run, rather than being scored as wrong.
+  - *Models get retired:* `llama-3.1-8b-instant` returned 404, so we smoke-test a model before a long run.
+
+### `ml_service/llm_eval.py` and `tests/test_llm_eval.py`
+- **What:** Runs or resumes model (c) on a fixed 500-row stratified test sample, then builds the results table: (a) and (b) on the full test set, plus (c) and (a)/(b) on the rows (c) answered. Run it on its own with `uv run python -m ml_service.llm_eval`; `train.py` calls it at the end.
+- **Why:** A sample that fits one day's quota, and no retraining when (c) resumes the next day. `train.py` saves each model's per-row test predictions to `artifacts/predictions/`, and this module reads them.
+- **Key concepts:**
+  - *Same rows for a fair comparison:* (c) is compared with (a)/(b) on exactly the rows it answered.
+  - *Shuffled sample:* a run cut short still covers every class, not just the first few in label order.
+  - *pandas 3 gotcha:* `groupby(...).apply` drops the grouping column, so the sample picks row indexes per class instead. The test caught this.
+
+### `ml_service/tracking.py` and `ml_service/train.py`
+- **What:** `train.py` trains (a) and (b), scores each once on the test set, saves their predictions and registers the winner, then hands over to `llm_eval` for (c) and the table. `tracking.py` sets up MLflow (SQLite store in `artifacts/mlflow.db`) and registers the winning model as `resolveiq-complaint-classifier`.
+- **Key concepts:**
+  - *Experiment tracking:* every run's settings, scores and per-class report are saved, so results can be compared and reproduced later (`uv run mlflow ui --backend-store-uri sqlite:///artifacts/mlflow.db`).
+  - *Pick on validation, report on test:* the winner is chosen by validation macro-F1, so the test number stays an honest estimate.
+  - *Model registry:* a named, versioned model that the services can load later instead of a loose file.
+  - *Saving gotcha (MLflow 3 + skops):* MLflow's sklearn flavour now saves with skops by default. skops writes every numpy value as its own zip entry and rescans the zip before each write, so the ~200k-entry TF-IDF vocabulary took forever (quadratic). Both models are now saved by one pyfunc wrapper (`ComplaintClassifierPyfunc`) that stores the model with joblib. Found by dumping the stack with Python's built-in `faulthandler`.
+  - *pyfunc input contract:* pyfunc turns inputs into a DataFrame. A raw sklearn text pipeline then reads column names instead of text, so the wrapper takes a DataFrame with a `text` column (`as_texts`, tested in `tests/test_tracking.py`).
+
+### `tests/test_encoder.py`
+- **What:** Checks the chunked embedding with a fake model: chunks of 256 (4 in the test) are reassembled in order, the on-disk cache is reused, and long texts are cut to 2,000 characters.
+- **Why:** The machine has ~3.8 GB RAM, so embeddings are computed 256 texts at a time into a memory-mapped `.npy` file instead of one big in-memory array.

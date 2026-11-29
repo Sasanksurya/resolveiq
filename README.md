@@ -53,6 +53,32 @@ The seed also plants known mistakes (failed UPI, ATM not dispensed, duplicate ca
 
 Endpoints: `GET /health`, `GET /customers/{id}`, `GET /accounts/{id}/transactions?limit=&offset=`, `GET /transactions/{ref}`. Interactive docs are at http://127.0.0.1:8001/docs. Tests: `cd services/mock-bank && uv run pytest`.
 
+## Complaint classifier (Stage 3)
+
+`services/ml-service` predicts the CFPB product from the complaint narrative and maps it to an RBI category with `config/category_map.yaml` (product-level default).
+
+```bash
+cd services/ml-service && uv run pytest && uv run python -m ml_service.train
+```
+
+- Labels: the 14 raw product names are normalised to the 11 current ones (CFPB renamed products on 2023-08-25; two old products are split by sub-product).
+- Data: the 100k rows lose 25,690 duplicate narratives (form letters), leaving 74,310. Stratified 70/15/15 split, seed 42. The test set is scored once, after all model choices.
+- Tracking: MLflow, SQLite store in `services/ml-service/artifacts/` (`uv run mlflow ui --backend-store-uri sqlite:///artifacts/mlflow.db`). The model with the best validation macro-F1 is registered as `resolveiq-complaint-classifier`; its input is a DataFrame with a `text` column.
+
+| Model | Val macro-F1 | Test macro-F1 | Test RBI macro-F1 | Test accuracy |
+|---|---|---|---|---|
+| a) TF-IDF + logistic regression (C=16) | 0.676 | **0.684** | **0.687** | 0.872 |
+| b) MiniLM embeddings + LightGBM | 0.640 | 0.638 | 0.646 | 0.859 |
+| c) Groq zero-shot (`qwen/qwen3.8-27b`) | n/a (no training) | *pending* | | |
+
+Test set: 11,146 complaints. The weakest class is "Debt or credit management" (25 test rows, F1 0.10).
+
+**Model (c) is pending.** Groq's free tier allows about 200k tokens a day for this model (~530 complaints), so (c) runs on a fixed, shuffled, stratified **500-row sample** of the same test set, and (a)/(b) are scored on the same 500 rows for a fair comparison. Answers are cached in `artifacts/llm_cache/`, so a run stopped by the daily limit resumes where it left off. It needs `GROQ_API_KEY` in `.env` (optional `GROQ_MODEL`):
+
+```bash
+cd services/ml-service && uv run python -m ml_service.llm_eval
+```
+
 ## Status
 
-Stage 1 (Foundation) is in progress.
+Stage 3 (classifier) is done for models (a) and (b); model (c), Groq zero-shot, resumes on its 500-row sample when the free-tier daily quota frees up. Duplicate-detection tuning (200 labelled pairs) is still open.
