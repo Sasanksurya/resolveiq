@@ -393,3 +393,57 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 ### `tests/test_classify_live.py`
 - **What:** The test UPI complaint through the real ml-service and one real Groq call. It only runs with `RUN_LIVE_LLM=1`.
 - **Why:** Proves the whole chain works for real, without spending Groq quota on every test run.
+
+---
+
+## 2026-11-29 · Stage 4 Session 3: retrieval, LLM fallback, drafting and guardrails
+
+### `config/rbi_clauses.yaml`
+- **What:** 16 RBI clauses ResolveIQ can cite. There are TAT 2019 annex rows (UPI, ATM, IMPS, card-to-card, POS) and definitions; liability 2017 (zero and limited liability, shadow credit, 90 days); and the Ombudsman 2021 escalation. Each has an id, rule, paragraph, URL, text and a `verbatim` flag.
+- **Why:** Drafts must cite a real rule, and retrieval needs something to search until the PDFs are downloaded.
+- **Key concepts:** *verbatim vs paraphrase* (TAT and liability extracts were copied from rbi.org.in's HTML pages; the scheme text is only in the PDF, so those are labelled paraphrases and drafts may not quote them); *source of truth in git* (the database table is rebuilt from this file).
+
+### `services/pipeline-worker/sql/rbi_chunks.sql`
+- **What:** The `riq` schema and the `riq.rbi_chunks` table: clause text, a `vector(384)` embedding, an HNSW cosine index, and a content hash.
+- **Key concepts:** *pgvector* (vectors stored in Postgres, searched with `<=>`); *HNSW* (an approximate nearest-neighbour index, overkill for 16 rows, but the same setup scales to real PDF chunks).
+
+### `riq_pipeline/rbi_clauses.py`
+- **What:** Loads and validates the YAML (unique ids, known rules, one-line text) into `Clause` models.
+
+### `riq_pipeline/index_rbi.py`
+- **What:** `uv run python -m riq_pipeline.index_rbi` embeds each clause via ml-service `/embed` and upserts it. Unchanged clauses are skipped by hash, and removed clauses are deleted.
+- **Why:** Re-indexing has to be safe to repeat, and fast when nothing changed. This is the start of the "automatic re-index when a new circular arrives" idea.
+
+### `riq_pipeline/retrieve.py`
+- **What:** Hybrid search. It filters to the rules that fit the case, runs pgvector and BM25 side by side, merges them with reciprocal-rank fusion, then reranks with the cross-encoder via ml-service `/rerank`. The top 3 come back, plus the escalation clause.
+- **Why:** Vectors catch meaning ("money not received"), BM25 catches exact words ("UPI", "T + 1"), and the cross-encoder reads query and clause together for the final order.
+- **Key concepts:**
+  - *RRF:* score = Σ 1/(60 + rank); it needs no score calibration between retrievers.
+  - *Query expansion from code:* the claimed mistake adds a plain-English description, which fixed most Hinglish misses.
+  - *Graceful degradation:* with ml-service down it falls back to BM25 only and the fused order, and says so.
+
+### `riq_pipeline/llm.py` (extended)
+- **What:** Now a chain: `GROQ_MODEL` (qwen), then `GROQ_FALLBACK_MODEL` (gpt-oss-20b), then optional local Ollama, then `ManualReplyNeeded`. Each attempt is logged as one JSON line (model, attempt, outcome, latency).
+- **Why:** A free-tier quota or an outage shouldn't stop the pipeline. It should fall back, and when nothing works, hand the case to a human.
+- **Key concepts:** *fallback chain*; *structured logs* (machine-readable lines that a dashboard can count later).
+
+### `riq_pipeline/draft.py`
+- **What:** Builds `DraftFacts` from Verify's output (refund, compensation, total, dates, and credit-by from `money.credit_by`). It gives the LLM those facts plus the retrieved clauses, with the complaint as delimited data, and asks for a Pydantic `Draft` (body, citations, resolution steps, deadline). On failure it retries once with the guardrail errors; after that, the case goes to a human.
+- **Why:** The LLM writes words only. Every number in the reply was computed in Python and is checked afterwards.
+
+### `riq_pipeline/guardrails.py`
+- **What:** Checks run on every draft:
+  - every Rs amount is a computed one, and the refund and compensation both appear;
+  - every date is a computed one and includes its year;
+  - every "N days" figure is computed or appears in a cited clause;
+  - citations are only retrieved clauses;
+  - there are no placeholders, and `redact()` finds no personal data.
+- **Why:** Catches invented numbers, invented rules, prompt-injected amounts and PII leaks before a human sees the draft.
+- **Key concepts:** *reusing the extractors* (the same `signals.py` parsers that read complaints also check drafts); *errors without PII* (they can go back to the LLM and into the audit log).
+
+### `riq_pipeline/money.py` (addition) and `ml_service/api.py` (`/rerank`, preloading)
+- **What:** `credit_by(as_of)` is the promised credit date (`REFUND_CREDIT_DAYS`, default 1). ml-service gained `POST /rerank`, and it now loads MiniLM and the cross-encoder at startup (`ML_PRELOAD`), with the model load under a lock.
+- **Why:** The first `/embed` call took more than 10 s (the client timeout) while torch loaded, and two first requests could load the model twice.
+
+### Tests: `test_retrieve.py`, `test_rbi_clauses.py`, `test_guardrails.py`, `test_draft.py`, `test_draft_live.py` (+ chain tests in `test_llm.py`)
+- **What:** Rule filter, RRF, BM25, rerank and degraded modes with fakes. Live retrieval puts the right TAT row first for the UPI, ATM and Hinglish UPI complaints. Each guardrail is tested with a failing draft. The fallback chain is tested with Groq faked. Prompt injection can't change an amount. One live draft runs only with `RUN_LIVE_LLM=1`.
