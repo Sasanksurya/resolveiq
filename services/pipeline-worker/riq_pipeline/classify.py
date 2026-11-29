@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, create_model
 
 from riq_pipeline import signals
 from riq_pipeline.config import load_env
-from riq_pipeline.llm import GroqLLM, LLMFailed
+from riq_pipeline.llm import LLMFailed, StructuredLLM
 from riq_pipeline.ml_client import MLClient, MLServiceError, ModelPrediction
 from riq_pipeline.redact import RedactedText
 from riq_pipeline.schemas import MistakeType
@@ -92,7 +92,7 @@ class Classification(BaseModel):
     needs_human_reasons: list[str] = Field(default_factory=list)
 
 
-def classify(text: RedactedText, ml: MLClient, llm: GroqLLM, threshold: float | None = None) -> Classification:
+def classify(text: RedactedText, ml: MLClient, llm: StructuredLLM, threshold: float | None = None) -> Classification:
     threshold = confidence_threshold() if threshold is None else threshold
     hint = signals.india_hint(text)
     prediction, why = _model_prediction(text, ml)
@@ -144,7 +144,7 @@ def _base(text: RedactedText, prediction: ModelPrediction | None, hint: signals.
     )
 
 
-def _ask_llm(result: Classification, text: RedactedText, llm: GroqLLM, why: list[str]) -> None:
+def _ask_llm(result: Classification, text: RedactedText, llm: StructuredLLM, why: list[str]) -> None:
     result.second_opinion_asked = True
     result.second_opinion_reasons = why
     try:
