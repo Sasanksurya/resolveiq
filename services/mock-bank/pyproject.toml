@@ -1,0 +1,26 @@
+[project]
+name = "resolveiq-mock-bank"
+version = "0.1.0"
+description = "Mock core-banking API for ResolveIQ (simulated data, read-only)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "faker>=40.63.0",
+    "fastapi>=0.165.0",
+    "psycopg[binary,pool]>=3.3.9",
+    "pydantic>=2.14.4",
+    "python-dotenv>=1.2.4",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]
