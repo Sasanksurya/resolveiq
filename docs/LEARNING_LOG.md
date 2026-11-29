@@ -332,3 +332,64 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **What:** An integration test. It runs Verify through the live mock-bank API for every row of `bank_eval.answer_key` and requires exact Decimal equality on refund, compensation, delay days, dates and type. It also checks the test customer's case (by txn ref and by scan) and that genuine transactions don't verify.
 - **Why:** This is the proof that the code's maths matches the planted ground truth, row by row.
 - **Key concepts:** *admin connection only in the test* (Verify itself only ever sees the read-only API, never the answer key); *integration marker* (needs `docker compose up -d` and a seeded bank, and skips cleanly otherwise).
+
+---
+
+## 2026-11-29 · Stage 4 Session 2: redact, classify, de-duplicate
+
+### `services/ml-service/ml_service/api.py`
+- **What:** A FastAPI app. `POST /classify` returns the CFPB product, its RBI category, a confidence and the top 3, using the registered Stage 3 TF-IDF model. `POST /embed` returns MiniLM vectors. `GET /health` reports which model version is loaded.
+- **Why:** The pipeline needs the classifier and embeddings as a service. Torch and the large TF-IDF model then load once, in one process, instead of in every worker.
+- **Key concepts:**
+  - *Unwrapping the pyfunc:* MLflow's wrapper only has `predict`, so the API reaches the sklearn pipeline inside it to call `predict_proba` and get a confidence.
+  - *Lazy loading:* MiniLM loads on the first `/embed`, so a classify-only workload never pays for torch.
+  - *Dependency injection in `create_app`:* tests pass fake models and run in milliseconds.
+
+### `services/ml-service/tests/test_api.py`
+- **What:** API tests with fake models (ranking, RBI mapping, input limits), plus one test that loads the real registered model.
+- **Why:** Checks the HTTP contract the pipeline relies on, and that the registry still loads.
+
+### `riq_pipeline/signals.py`
+- **What:** Plain-code reading of complaint text. Amounts in Indian formats (₹, Rs, INR, rupaye, "12k", "1,50,000", "3,000/-") parsed to Decimal. Dates in day-first order. Transaction refs. India keyword hints. Urgency rules. Prompt-injection phrases.
+- **Why:** The Stage 3 model was trained on US complaints and has never seen "UPI". On the test UPI complaint it said "Checking or savings account" with 0.96 confidence. Keyword hints catch these cases, and they also give Verify the customer's claim (e.g. an ATM that didn't dispense cash).
+- **Key concepts:** *Deterministic rules next to ML* (cheap, explainable, testable); *protected spans* (amounts, dates and refs are marked so redaction never touches them); *two-pass urgency* (from the text now, and again once Verify knows how late the refund is).
+
+### `riq_pipeline/redact.py`
+- **What:** Presidio with spaCy `en_core_web_sm`, plus custom recognizers for PAN, Aadhaar (Verhoeff check digit), UPI VPA, IFSC, Indian mobile numbers, and account numbers (only when "a/c", "account" etc. comes just before). Names come from spaCy plus patterns ("my name is", "mera naam", titles, signature lines). Each value becomes a numbered placeholder like `<PERSON_1>`.
+- **Why:** No model, ours or Groq's, should ever see a customer's personal data.
+- **Key concepts:**
+  - *Check digits:* Aadhaar's Verhoeff digit cuts false alarms on random 12-digit numbers such as UPI UTRs.
+  - *Context decides:* "a/c 1234…" is an account number, while "UTR 1234…" is a reference to keep.
+  - *Trimming spaCy:* the small model tags Hinglish words ("Mera", "ko nahi mile") as names, so its hits are trimmed to 2–4 Capitalised name words. Single names rely on the patterns.
+  - *The map stays server-side:* `RedactionMap` hides its values in `repr`, and `RedactedText` is the only type `llm.py` accepts.
+
+### `riq_pipeline/llm.py`
+- **What:** A minimal Groq call. JSON mode, temperature 0, 10 s timeout, a Pydantic-validated answer, one retry (sending back the validation error), then `LLMFailed`.
+- **Why:** LLM output is untrusted until it parses into the expected shape. If it fails twice, a human takes over rather than the code guessing.
+- **Key concepts:** *Delimiting untrusted text* (the complaint sits inside `<complaint>` tags, and a closing tag inside the text is defused so it can't break out); *`max_retries=0` on the SDK* (only our own single retry runs, so one slow model can't take 3 × the timeout).
+
+### `riq_pipeline/ml_client.py`
+- **What:** An httpx client for ml-service (`classify`, `embed`). Every failure becomes `MLServiceError`.
+- **Why:** If the classifier is down, classify can fall back to the LLM instead of crashing.
+
+### `riq_pipeline/classify.py`
+- **What:** Combines the model, the keyword hints and the LLM. The LLM is asked when confidence is below `CLASSIFIER_CONFIDENCE_THRESHOLD`, when the hints disagree with the model, or when ml-service is down. The LLM picks one of the 10 RBI categories from `config/category_map.yaml`. A suspected prompt injection, or an LLM that fails twice, sends the case to a human.
+- **Why:** A wrong category leads to the wrong RBI rule and the wrong reply. A second opinion costs one LLM call, and only when it's likely to help.
+- **Key concepts:** *Dynamic Pydantic schema* (`Literal[...]` built from the category map, so the LLM can't invent a category); *recording the reasons* (the result says which source won and why, for the analyst and the audit log).
+
+### `riq_pipeline/dedup.py`
+- **What:** An exact duplicate is the same customer with a transaction ref in common. A possible duplicate is the same customer within `DEDUP_WINDOW_DAYS` with embedding cosine ≥ `DEDUP_SIM_THRESHOLD`, marked `provisional`.
+- **Why:** The same complaint filed twice (app, then email) should become one case, not two refunds.
+- **Key concepts:** *Pure function* (it takes the earlier cases as input, and Session 4 reads them from Postgres); *provisional threshold* (two paraphrases of the same UPI complaint scored 0.74 with MiniLM, below the placeholder 0.85, which is why tuning on labelled pairs matters).
+
+### `tests/fixtures/complaints.yaml` (+ `tests/fixtures/__init__.py`)
+- **What:** 20 synthetic Indian-style complaints: UPI, ATM, card, loan, minimum balance, NEFT, service, 5 in Hinglish, heavy PII and one prompt injection. Each lists the PII that must go, the values that must stay, and the expected keyword hint.
+- **Why:** One shared, realistic test set for redaction and classification. Every value is made up. Aadhaar-shaped numbers pass the checksum but belong to no one.
+
+### `tests/test_redact.py`, `test_signals.py`, `test_llm.py`, `test_classify.py`, `test_dedup.py`, `test_ml_client.py`
+- **What:** Unit tests for each module, with ml-service and Groq faked. Redaction runs on all 20 fixtures and must leave the keyword hints working (to catch over-redaction).
+- **Why:** These run in seconds with no network, so they can run on every change.
+
+### `tests/test_classify_live.py`
+- **What:** The test UPI complaint through the real ml-service and one real Groq call. It only runs with `RUN_LIVE_LLM=1`.
+- **Why:** Proves the whole chain works for real, without spending Groq quota on every test run.
