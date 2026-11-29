@@ -43,6 +43,13 @@ def test_only_redacted_text_is_stored_anywhere(client, db) -> None:
         assert "Sasank" not in dump and "freshmart.store@okaxis" not in dump, table
 
 
+def test_case_list_shows_the_rbi_deadline_and_days_late(client) -> None:
+    file(client)
+    [row] = client.get("/v1/cases", headers=login(client)).json()
+    assert row["mistake_type"] == "UPI_FAILED_NO_CREDIT"
+    assert row["rbi_deadline"] == "2026-11-21" and row["delay_days"] == 7
+
+
 def test_same_idempotency_key_and_body_returns_the_same_case(client) -> None:
     first, second = file(client), file(client)
     assert second.status_code == 202 and second.json()["case_id"] == first.json()["case_id"]

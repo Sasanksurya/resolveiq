@@ -20,8 +20,11 @@ JSON_COLUMNS = {"classification", "dedup", "verified", "retrieval", "draft", "ne
                 "txn_refs", "redaction_counts"}
 PLAIN_COLUMNS = {"status", "rbi_category", "urgency", "final_reply", "decided_by", "decided_at"}
 NOT_AUDITED = {"embedding"}  # vectors are noise in an audit trail
+# Verify's facts give the list its "age vs RBI deadline" columns (computed by code in Verify).
+VERIFY_COLUMNS = ("verified->>'mistake_type' AS mistake_type, (verified->>'deadline')::date AS rbi_deadline, "
+                  "(verified->>'delay_days')::int AS delay_days")
 LIST_COLUMNS = ("case_id, customer_id, txn_ref, status, rbi_category, urgency, needs_human_reasons, "
-                "created_at, updated_at")
+                f"created_at, updated_at, {VERIFY_COLUMNS}")
 
 
 def make_pool(url: str, **kwargs) -> ConnectionPool:
@@ -127,7 +130,8 @@ class CaseRepo:
 
     def get(self, case_id: str) -> dict | None:
         with self.pool.connection() as conn:
-            row = conn.execute("SELECT * FROM riq.cases WHERE case_id = %s", (case_id,)).fetchone()
+            row = conn.execute(f"SELECT *, {VERIFY_COLUMNS} FROM riq.cases WHERE case_id = %s",
+                               (case_id,)).fetchone()
             if row is None:
                 return None
             row.pop("embedding", None)

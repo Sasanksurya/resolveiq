@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from riq_pipeline.classify import Classification
+from riq_pipeline.dedup import DedupResult
+from riq_pipeline.draft import DraftResult
+from riq_pipeline.retrieve import Retrieval
+from riq_pipeline.schemas import VerifiedFacts
 
 Status = Literal["received", "processing", "awaiting_approval", "needs_human", "approved",
                  "edited_and_approved", "escalated"]
@@ -55,6 +61,9 @@ class CaseSummary(BaseModel):
     needs_human_reasons: list[str]
     created_at: datetime
     updated_at: datetime
+    mistake_type: str | None = None
+    rbi_deadline: date | None = None  # RBI reversal deadline (T + TAT), from Verify; None if no TAT applies
+    delay_days: int | None = None     # days past that deadline, from Verify
 
 
 class AuditEntry(BaseModel):
@@ -70,11 +79,13 @@ class CaseDetail(CaseSummary):
     redacted_text: str
     redaction_counts: dict[str, int]
     txn_refs: list[str]
-    classification: dict | None
-    dedup: dict | None
-    verified: dict | None
-    retrieval: dict | None
-    draft: dict | None
+    # Typed with the pipeline's own models, so the OpenAPI schema (and the console's
+    # generated TypeScript types) describe every field. Money stays a decimal string.
+    classification: Classification | None
+    dedup: DedupResult | None
+    verified: VerifiedFacts | None
+    retrieval: Retrieval | None
+    draft: DraftResult | None
     final_reply: str | None
     decided_by: str | None
     decided_at: datetime | None
