@@ -364,8 +364,8 @@ Build in 10 stages, with no calendar weeks. The moment a stage passes its gate c
 
 **Stage 2 — Mock bank and rules**
 
-- [ ] Mock bank API with Faker data (fixed seed), read-only endpoints
-- [ ] Planted mistakes and the answer key; you as the test customer
+- [x] Mock bank API with Faker data (fixed seed), read-only endpoints
+- [x] Planted mistakes and the answer key; you as the test customer
 - [ ] RBI documents downloaded; CFPB-to-RBI category map
 
 *Gate:* tests prove every planted mistake type and its compensation maths.
