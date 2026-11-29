@@ -24,6 +24,21 @@ CREATE EXTENSION IF NOT EXISTS vector;
 
 Stop with `docker compose down`. Data persists in the `pgdata` volume. To wipe it, run `docker compose down -v`.
 
+## Data source
+
+Complaint text comes from the CFPB Consumer Complaint Database. **The CFPB stopped publishing complaint narratives:** it announced the change on 14 Aug 2026 ([press release](https://www.consumerfinance.gov/about-us/newsroom/the-cfpb-to-cease-discretionary-publication-of-complaint-narratives-and-visualizations/)), and narratives were removed from the published data in Release 24, Sep 2026 ([release notes](https://cfpb.github.io/api/ccdb/release-notes.html)). So ResolveIQ uses a point-in-time extract that still has them: the Hugging Face dataset [`davidheineman/consumer-finance-complaints-large`](https://huggingface.co/datasets/davidheineman/consumer-finance-complaints-large), pinned to commit `44cfa170`.
+
+- Snapshot date range: 2011-12-01 to 2025-01-02 (7.18M complaints, 2.37M with narratives)
+- Loaded into `cfpb_complaints`: 100,000 complaints with narratives, sampled with seed 42 from the 2 years before the newest date (2023-01-02 to 2025-01-02)
+
+To load it (requires [uv](https://docs.astral.sh/uv/); downloads about 1.4 GB into git-ignored `data/raw/`):
+
+```bash
+cd pipelines && uv run pytest && uv run python ingest_cfpb.py
+```
+
+Details and caveats: [docs/data_notes.md](docs/data_notes.md).
+
 ## Status
 
 Stage 1 (Foundation) is in progress.

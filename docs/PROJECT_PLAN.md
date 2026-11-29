@@ -69,7 +69,7 @@ Banks and fintechs are buried in complaints, and most of the effort goes into so
 
 **What KPMG says should be built.** NLP and ML classification, de-duplication by customer ID, turnaround dashboards with escalation triggers, thematic root-cause analysis, and AI that predicts complaint surges. ResolveIQ is a working version of that list.
 
-**Why you can build it with real data.** The US regulator, the CFPB, [received more than 6.6 million complaints in 2025](https://files.consumerfinance.gov/f/documents/cfpb_2025-cr-annual-report_2026-03.pdf) and publishes its [complaint database](https://www.consumerfinance.gov/data-research/consumer-complaints/search/) free to download, with product, issue and company-response labels. That gives you real, labelled training data instead of synthetic rows.
+**Why you can build it with real data.** The US regulator, the CFPB, [received more than 6.6 million complaints in 2025](https://files.consumerfinance.gov/f/documents/cfpb_2025-cr-annual-report_2026-03.pdf) and publishes its [complaint database](https://www.consumerfinance.gov/data-research/consumer-complaints/search/) free to download, with product, issue and company-response labels. The live download no longer includes complaint narratives: the CFPB announced the change on 14 Aug 2026 ([press release](https://www.consumerfinance.gov/about-us/newsroom/the-cfpb-to-cease-discretionary-publication-of-complaint-narratives-and-visualizations/)), and narratives were removed from the published data from Release 24, Sep 2026 ([release notes](https://cfpb.github.io/api/ccdb/release-notes.html)). So the complaint text comes from a point-in-time extract of the database taken before the removal, the Hugging Face dataset [`davidheineman/consumer-finance-complaints-large`](https://huggingface.co/datasets/davidheineman/consumer-finance-complaints-large) (complaints to 2 Jan 2025, about 2.4 million with narratives; see [data_notes.md](data_notes.md)). That gives you real, labelled training data instead of synthetic rows.
 
 **How you tell it in an interview.** "I read RBI's Ombudsman report and KPMG's grievance study. Complaints grew 13.55% in a year, and most bank effort goes into sorting them, not solving them. So I built a system that does the sorting, finds the applicable RBI rule, drafts the reply, and leaves the decision to a human."
 
@@ -118,7 +118,7 @@ No fresher gets access to a real bank's systems, and no recruiter expects it. Yo
 
 - A **mock core-banking API** in FastAPI over a Postgres table of fake customers, accounts and transactions, generated with Faker.
 - **Planted mistakes** with a known answer key: failed UPI payments whose refund is pending, ATM debits with no cash, double card charges, undisclosed loan fees. Because you know which records are wrong, you can measure how often the Verify step catches them, which is a number real banks rarely have.
-- **Complaints linked to those records:** real CFPB complaint wording, re-written to match the fake transactions, plus about 50 you write in Indian style (UPI, ATM, EMI).
+- **Complaints linked to those records:** real CFPB complaint wording (from the pre-removal snapshot), re-written to match the fake transactions, plus about 50 you write in Indian style (UPI, ATM, EMI).
 - The README states clearly that the bank side is simulated. Never use real customer data.
 
 In the demo video you play both roles: file a complaint as the customer through the API, then switch to the console as the analyst and watch ResolveIQ find the pending refund.
@@ -150,7 +150,7 @@ Every tool below is free or open-source, and each one maps to a line that recrui
 
 | Layer | Tool (free) | What it proves |
 | --- | --- | --- |
-| Data | CFPB complaint CSV (real, labelled); RBI Integrated Ombudsman Scheme 2021 and master circulars (public PDFs) | Data pipelines on real data |
+| Data | CFPB complaints with narratives (real, labelled; pinned pre-removal snapshot, see data_notes.md); RBI Integrated Ombudsman Scheme 2021 and master circulars (public PDFs) | Data pipelines on real data |
 | Storage | PostgreSQL + pgvector in Docker locally; a free-tier hosted Postgres for the demo | SQL, vector search |
 | Classical ML | scikit-learn, LightGBM, sentence-transformers; MLflow for experiment tracking | Classification, model comparison, MLOps |
 | Stretch (optional) | Fine-tune a small DistilBERT classifier with PyTorch on a free Kaggle or Colab GPU | Closes your PyTorch and fine-tuning gaps |

@@ -54,3 +54,28 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **How are secrets kept safe?** Real values live only in a git-ignored `.env`, `.env.example` documents the names, the DB port binds to localhost, and the password is random. Later: GitHub Actions secrets and Kubernetes Secrets.
 - **Container vs image vs volume:** An image is the read-only template, a container is a running instance of it, and a volume is storage that outlives the container. That's why `down` keeps the data and `down -v` deletes it.
 - **Gate passed:** `CREATE EXTENSION vector` succeeded (pgvector 0.8.7 on Postgres 17.12), and an L2 nearest-neighbour query returned the expected order.
+
+### `pipelines/pyproject.toml`, `pipelines/.python-version`, `pipelines/uv.lock`
+- **What:** The pipelines folder's own uv project, pinned to Python 3.12, with pandas, pyarrow, psycopg 3, requests and python-dotenv (plus pytest for dev).
+- **Why:** Each part of the repo keeps its own isolated environment. `uv.lock` pins exact versions so every machine and CI installs the same thing.
+- **Run:** `cd pipelines && uv run pytest` / `uv run python ingest_cfpb.py`.
+
+### `pipelines/ingest_cfpb.py`
+- **What:** Downloads a pinned Hugging Face parquet snapshot of the CFPB complaint database into `data/raw/` (files already there are skipped), keeps complaints that have a narrative from the 2 years before the newest complaint date, samples up to 100,000 of them with a fixed seed, and loads them into the Postgres table `cfpb_complaints`.
+- **Why:** Stage 1 needs real, labelled complaint text in the database for the classifier and retrieval work later.
+- **Key concepts:**
+  - *Why a snapshot:* CFPB announced on 14 Aug 2026 that it would stop publishing narratives, and removed them from the published data from Release 24 (Sep 2026), so we use an extract taken before that, pinned to one commit so every run sees the same data (see `docs/data_notes.md`).
+  - *Parquet + batches:* parquet stores each column separately, so pass 1 reads only the date column in seconds; pass 2 streams 50k-row batches, so the 7M-row dataset never sits in RAM (peak about 1 GB).
+  - *Two passes:* the "last 2 years" cutoff depends on the newest date in the file, so pass 1 reads only the date column to find it, and pass 2 filters against it.
+  - *Bottom-k sampling:* each row gets a pseudo-random key from hashing `(complaint_id, seed)`, and only the 100k smallest keys are kept. That's a uniform random sample, it's reproducible, it doesn't depend on chunk size, and memory stays at about 100k rows. (Gotcha caught by a test: pandas ignores `hash_key` for integer columns, so IDs are hashed as strings.)
+  - *Atomic, repeatable load:* `CREATE TABLE IF NOT EXISTS`, `TRUNCATE` and `COPY` run in one transaction, so a rerun replaces the data instead of duplicating it, and a failure leaves the old data in place. `COPY` is far faster than row-by-row `INSERT`.
+  - *Types:* dates are `date`, Yes/No fields are `boolean` ("N/A" becomes NULL), and `zip_code` is `text` because CFPB masks ZIPs like `123XX`.
+
+### `pipelines/tests/test_cleaning.py`
+- **What:** pytest tests for column naming, the 2-year window (inclusive boundary, leap day), narrative filtering, type conversion, dedup, sampling reproducibility, snapshot column renames, and a tiny end-to-end run on generated parquet files.
+- **Why:** The cleaning rules decide what training data the models see. Tests use small in-memory data, so they run in seconds with no network or database.
+
+### `docs/data_notes.md`
+- **What:** Where the complaint data comes from (the pinned Hugging Face snapshot), why we don't use the live CFPB download (narratives announced for removal on 14 Aug 2026, removed from the published data from Release 24, Sep 2026), the snapshot's row counts and date ranges, exactly what's loaded, and caveats.
+- **Why:** Data provenance. Anyone reading results or metrics later can see which data produced them and its limits.
+- **Key concept:** *Point-in-time snapshot.* Pinning a dataset to a commit hash makes the pipeline reproducible even when the upstream source changes or disappears.
