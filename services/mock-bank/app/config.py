@@ -2,10 +2,11 @@
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
+from psycopg.conninfo import make_conninfo
 
 DEFAULT_SCHEMA = "bank"
 _SCHEMA_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
@@ -15,6 +16,14 @@ _SCHEMA_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 class Settings:
     database_url: str
     schema: str = DEFAULT_SCHEMA
+
+
+@dataclass(frozen=True)
+class ApiRole:
+    """The read-only Postgres role the API logs in as (SELECT on the bank schema only)."""
+
+    user: str
+    password: str = field(repr=False)
 
 
 def _load_repo_dotenv() -> None:
@@ -33,13 +42,34 @@ def validate_schema(schema: str) -> str:
     return schema
 
 
-def get_settings() -> Settings:
+def get_admin_database_url() -> str:
+    """DATABASE_URL as given. Locally that is the admin user, used by seed.py and tests."""
     _load_repo_dotenv()
     database_url = os.environ.get("DATABASE_URL")
     if not database_url:
         raise RuntimeError("DATABASE_URL is not set (see .env.example)")
+    return database_url
+
+
+def get_api_role() -> ApiRole:
+    _load_repo_dotenv()
+    user = os.environ.get("MOCK_BANK_DB_USER", "").strip()
+    password = os.environ.get("MOCK_BANK_DB_PASSWORD", "")
+    if not user or not password:
+        raise RuntimeError("MOCK_BANK_DB_USER and MOCK_BANK_DB_PASSWORD must be set (see .env.example)")
+    return ApiRole(user=validate_schema(user), password=password)  # same identifier rules
+
+
+def api_database_url(database_url: str, role: ApiRole) -> str:
+    """The same database, but logged in as the read-only API role."""
+    return make_conninfo(database_url, user=role.user, password=role.password)
+
+
+def get_settings() -> Settings:
+    """API settings: always connects as the read-only role, never as the admin user."""
+    _load_repo_dotenv()
     schema = validate_schema(os.environ.get("BANK_SCHEMA", DEFAULT_SCHEMA))
-    return Settings(database_url=database_url, schema=schema)
+    return Settings(database_url=api_database_url(get_admin_database_url(), get_api_role()), schema=schema)
 
 
 def get_test_contact() -> tuple[str, str]:

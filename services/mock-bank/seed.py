@@ -11,7 +11,12 @@ the separate "<schema>_eval" schema. It needs TEST_CUSTOMER_EMAIL and
 TEST_CUSTOMER_PHONE for the one real test customer.
 
 Both schemas are DROPPED and recreated in one transaction. Nothing outside
-them is touched.
+them is touched, except the API's read-only role (MOCK_BANK_DB_USER), which is
+created or updated and granted SELECT on the bank schema only. It gets no
+access at all to the "<schema>_eval" answer key.
+
+Run it on the host (it needs the admin DATABASE_URL); the API container only
+has the read-only role's credentials.
 """
 
 from __future__ import annotations
@@ -28,7 +33,14 @@ import psycopg
 from faker import Faker
 from psycopg import sql
 
-from app.config import DEFAULT_SCHEMA, get_settings, get_test_contact, validate_schema
+from app.config import (
+    DEFAULT_SCHEMA,
+    ApiRole,
+    get_admin_database_url,
+    get_api_role,
+    get_test_contact,
+    validate_schema,
+)
 
 SEED = 42
 N_CUSTOMERS = 200
@@ -377,10 +389,29 @@ def _recreate(cur: psycopg.Cursor, schema: str, ddl: Path) -> None:
     cur.execute(ddl.read_text())
 
 
+def ensure_api_role(conn: psycopg.Connection, role: ApiRole) -> None:
+    """Create or update the API's login role: no special powers, read-only sessions.
+    Table access comes only from the grants in load()."""
+    ident = sql.Identifier(validate_schema(role.user))
+    attrs = sql.SQL("LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS")
+    with conn.transaction(), conn.cursor() as cur:
+        exists = cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role.user,)).fetchone()
+        verb = sql.SQL("ALTER ROLE" if exists else "CREATE ROLE")
+        cur.execute(sql.SQL("{} {} {} PASSWORD {}").format(verb, ident, attrs, sql.Literal(role.password)))
+        cur.execute(sql.SQL("ALTER ROLE {} SET default_transaction_read_only = on").format(ident))
+
+
+def _grant_read(cur: psycopg.Cursor, schema: str, role: str) -> None:
+    schema_id, role_id = sql.Identifier(schema), sql.Identifier(validate_schema(role))
+    cur.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(schema_id, role_id))
+    cur.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA {} TO {}").format(schema_id, role_id))
+
+
 def load(conn: psycopg.Connection, data: BankData, schema: str = DEFAULT_SCHEMA,
-         answer_key: list | None = None) -> None:
+         answer_key: list | None = None, api_role: str | None = None) -> None:
     """Drop and recreate `schema` (and `<schema>_eval` when an answer key is given),
-    then insert everything, all in one transaction."""
+    then insert everything, all in one transaction. `api_role` gets SELECT on
+    `schema` only; the eval schema is granted to nobody."""
     validate_schema(schema)
     with conn.transaction(), conn.cursor() as cur:
         _recreate(cur, schema, SCHEMA_SQL)
@@ -388,9 +419,14 @@ def load(conn: psycopg.Connection, data: BankData, schema: str = DEFAULT_SCHEMA,
         _insert(cur, "accounts", data.accounts)
         _insert(cur, "loans", data.loans)
         _insert(cur, "transactions", data.transactions)
+        if api_role is not None:
+            _grant_read(cur, schema, api_role)
         if answer_key is not None:
-            _recreate(cur, eval_schema_for(schema), ANSWER_KEY_SQL)
+            eval_schema = eval_schema_for(schema)
+            _recreate(cur, eval_schema, ANSWER_KEY_SQL)
             _insert(cur, "answer_key", answer_key)
+            # New schemas grant nothing to PUBLIC already; this makes the intent explicit.
+            cur.execute(sql.SQL("REVOKE ALL ON SCHEMA {} FROM PUBLIC").format(sql.Identifier(eval_schema)))
 
 
 def answer_key_report(conn: psycopg.Connection, schema: str = DEFAULT_SCHEMA) -> list[tuple]:
@@ -409,16 +445,19 @@ def main() -> None:
     import plant  # imported here because plant.py itself imports this module
 
     email, phone = get_test_contact()
+    role = get_api_role()
     planted = plant.plant(generate(), plant.ContactDetails(email, phone))
     data = planted.data
-    with psycopg.connect(get_settings().database_url) as conn:
-        load(conn, data, args.schema, planted.answer_key)
+    with psycopg.connect(get_admin_database_url()) as conn:
+        ensure_api_role(conn, role)
+        load(conn, data, args.schema, planted.answer_key, api_role=role.user)
         report = answer_key_report(conn, args.schema)
     print(
         f"Seeded schema {args.schema!r}: {len(data.customers)} customers, "
         f"{len(data.accounts)} accounts, {len(data.loans)} loans, "
         f"{len(data.transactions)} transactions"
     )
+    print(f"API role {role.user!r}: SELECT on {args.schema!r} only")
     print(f"Answer key in {eval_schema_for(args.schema)!r} (test customer id {planted.test_customer_id}):")
     print(f"  {'category':<26} {'count':>5} {'refund (Rs)':>14} {'compensation (Rs)':>18}")
     for category, count, refund, comp in report:

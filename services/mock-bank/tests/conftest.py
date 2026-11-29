@@ -1,5 +1,6 @@
 """Shared fixtures. API tests seed throwaway schemas "bank_test" and "bank_test_eval"
-and drop them afterwards, so the real "bank" / "bank_eval" schemas are never touched."""
+and drop them afterwards, so the real "bank" / "bank_eval" schemas are never touched.
+Seeding uses the admin DATABASE_URL; the API under test logs in as the read-only role."""
 
 from collections.abc import Iterator
 
@@ -10,7 +11,7 @@ from psycopg import sql
 
 import plant
 import seed
-from app.config import Settings, get_settings
+from app.config import ApiRole, Settings, api_database_url, get_admin_database_url, get_api_role
 from app.main import create_app
 
 TEST_SCHEMA = "bank_test"
@@ -36,13 +37,26 @@ def seeded_data(planted: plant.Planted) -> seed.BankData:
 
 @pytest.fixture(scope="session")
 def database_url() -> str:
-    return get_settings().database_url
+    """Admin connection, used only to seed and inspect."""
+    return get_admin_database_url()
 
 
 @pytest.fixture(scope="session")
-def seeded_schema(database_url: str, planted: plant.Planted) -> Iterator[str]:
+def api_role() -> ApiRole:
+    return get_api_role()
+
+
+@pytest.fixture(scope="session")
+def api_db_url(database_url: str, api_role: ApiRole) -> str:
+    """The connection the API itself uses: the read-only role."""
+    return api_database_url(database_url, api_role)
+
+
+@pytest.fixture(scope="session")
+def seeded_schema(database_url: str, api_role: ApiRole, planted: plant.Planted) -> Iterator[str]:
     with psycopg.connect(database_url) as conn:
-        seed.load(conn, planted.data, TEST_SCHEMA, planted.answer_key)
+        seed.ensure_api_role(conn, api_role)
+        seed.load(conn, planted.data, TEST_SCHEMA, planted.answer_key, api_role=api_role.user)
     yield TEST_SCHEMA
     with psycopg.connect(database_url, autocommit=True) as conn:
         for schema in (TEST_SCHEMA, seed.eval_schema_for(TEST_SCHEMA)):
@@ -50,7 +64,7 @@ def seeded_schema(database_url: str, planted: plant.Planted) -> Iterator[str]:
 
 
 @pytest.fixture(scope="session")
-def client(database_url: str, seeded_schema: str) -> Iterator[TestClient]:
-    app = create_app(Settings(database_url=database_url, schema=seeded_schema))
+def client(api_db_url: str, seeded_schema: str) -> Iterator[TestClient]:
+    app = create_app(Settings(database_url=api_db_url, schema=seeded_schema))
     with TestClient(app) as c:
         yield c

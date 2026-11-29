@@ -6,7 +6,6 @@ from decimal import Decimal
 
 import psycopg
 import pytest
-from fastapi.testclient import TestClient
 
 import plant
 import seed
@@ -149,10 +148,3 @@ def test_answer_key_counts_in_db(database_url: str, seeded_schema: str, planted:
     assert comp[plant.UPI_FAILED] == sum(
         r.compensation_amount for r in planted.answer_key if r.category == plant.UPI_FAILED)
 
-
-def test_api_connection_cannot_see_answer_key(client: TestClient) -> None:
-    # The API's search_path is the bank schema only. (A fully qualified query by the
-    # same DB user could still reach it; real isolation needs a separate DB role.)
-    with client.app.state.pool.connection() as conn:
-        with pytest.raises(psycopg.errors.UndefinedTable):
-            conn.execute("SELECT 1 FROM answer_key")

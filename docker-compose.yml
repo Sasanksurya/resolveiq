@@ -27,7 +27,11 @@ services:
         condition: service_healthy
     environment:
       # Inside the compose network the database host is "db", not localhost.
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      # The API logs in as the read-only role created by seed.py, never as the
+      # admin user, so it cannot read the answer key in bank_eval.
+      DATABASE_URL: postgresql://${MOCK_BANK_DB_USER:?set MOCK_BANK_DB_USER in .env}:${MOCK_BANK_DB_PASSWORD:?set MOCK_BANK_DB_PASSWORD in .env}@db:5432/${POSTGRES_DB}
+      MOCK_BANK_DB_USER: ${MOCK_BANK_DB_USER}
+      MOCK_BANK_DB_PASSWORD: ${MOCK_BANK_DB_PASSWORD}
       BANK_SCHEMA: ${BANK_SCHEMA:-bank}
     ports:
       - "127.0.0.1:${MOCK_BANK_PORT:-8001}:8000"

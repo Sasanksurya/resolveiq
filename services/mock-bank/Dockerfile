@@ -15,9 +15,8 @@ WORKDIR /app
 COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync --frozen --no-dev --no-install-project
 
+# Only the API. Seeding runs on the host: it needs admin rights this image never gets.
 COPY app ./app
-COPY sql ./sql
-COPY seed.py ./
 
 RUN useradd --system --uid 10001 appuser
 USER appuser
