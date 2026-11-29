@@ -268,3 +268,67 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **Key concepts:**
   - *Decisions recorded up front:* local demo first (deploy later), Groq → second Groq model → manual reply, RBI clause summaries until the PDFs are downloaded, a demo login with rate limits, a simple de-dup rule, and all 5 planted mistake types verified by code.
   - *Riskiest, most deterministic part first:* Verify and the money maths come before any LLM work, and are proven against the answer key.
+
+---
+
+## 2026-11-29 · Stage 4 Session 1: Verify and the money maths (`services/pipeline-worker`)
+
+### `services/pipeline-worker/pyproject.toml` (+ `uv.lock`, `.python-version`)
+- **What:** Makes the pipeline a uv project on Python 3.12, installable as the package `riq_pipeline`. Runtime dependencies are httpx, pydantic and python-dotenv. pytest, respx and psycopg are dev-only.
+- **Why:** In Stage 4 the gateway imports the pipeline as a path dependency, and in Stage 6 a worker runs it. Both need it to be a real package, not a folder of scripts.
+- **Key concepts:** *build backend* (hatchling turns the folder into an installable package); *dependency groups* (test-only libraries never ship with the app).
+
+### `riq_pipeline/__init__.py`
+- **What:** The package entry point. It exposes `verify`, `VerifiedFacts` and `MistakeType`.
+- **Why:** Callers write `from riq_pipeline import verify` and don't need to know the internal file layout.
+
+### `riq_pipeline/config.py`
+- **What:** `load_env()` finds the repo-root `.env` and loads it without overriding variables that are already set.
+- **Why:** The same code runs locally (reading `.env`) and in Docker (real env vars). Tests can still override any value.
+
+### `riq_pipeline/schemas.py`
+- **What:** Pydantic models for what the mock bank returns (customer, account, loan, transaction) and what Verify returns (`VerifiedFacts`, `Fact`, `MistakeType`).
+- **Why:** Typed data, checked at the boundary. If the bank sends something unexpected, we get a clear error instead of a wrong number later on.
+- **Key concepts:** *Decimal money* (the bank sends amounts as strings, which parse exactly into Decimal); *verified flag + reasons* (an honest "I can't confirm this" beats a guess); *`needs_analyst_check`* (verified by code, but one fact needs a human eye, e.g. whether an ATM actually dispensed cash).
+
+### `riq_pipeline/bank_client.py`
+- **What:** A small read-only httpx client for the mock bank: `get_customer`, `get_transaction`, and `iter_transactions` (which pages through results). It has a timeout, and every failure becomes `BankNotFound`, `BankUnavailable` or `BankBadResponse`.
+- **Why:** The pipeline must never crash or hang on a slow or broken bank. Typed errors let the caller decide what to do: retry when the bank is down, send to a human when a record is missing.
+- **Key concepts:** *timeouts* (never wait forever on a network call); *typed errors* (callers catch meaning, not HTTP codes); *read-only by construction* (the client only has GET methods).
+
+### `riq_pipeline/money.py`
+- **What:** All refund, compensation and deadline maths, as small pure functions. Deadline = T + TAT (UPI 1 day, ATM 5 days). Days late = days after the deadline. Compensation = Rs 100 × days late. Refunds are rounded to the paisa. Dates are in IST, and "today" comes from `VERIFY_AS_OF_DATE` when it is set.
+- **Why:** The project's top rule: money and dates are computed in Python, never by an LLM. Keeping it all in one module means one place to test and one place to audit.
+- **Key concepts:** *Decimal, never float* (0.1 + 0.2 ≠ 0.3 in float, and `to_money` refuses floats outright); *IST dates* (a payment at 01:30 IST is 20:00 UTC the day before, and RBI counts Indian calendar days); *deadline day is on time* (a reversal on T+1 itself owes nothing); *a fixed "as of" date* (tests match the answer key forever).
+
+### `riq_pipeline/verify.py`
+- **What:** `verify(client, customer_id, txn_ref=None, claimed_issue=None)` reads the bank and checks for 5 mistakes. A UPI debit still pending. An ATM debit the customer says gave no cash. Two identical card charges within 10 minutes. A loan charge that is not in the Key Fact Statement. A minimum-balance fee on an account that met the minimum. With no txn ref, it scans the customer's accounts and accepts the result only if exactly one candidate turns up.
+- **Why:** The reply to a customer must rest on facts the bank's own records confirm. Anything that doesn't check out goes to a human with a written reason.
+- **Key concepts:**
+  - *Independent of the answer key's generator:* it never imports `plant.py`. It only uses what the bank API shows.
+  - *Ownership check:* a transaction must be on one of this customer's accounts.
+  - *ATM limit:* bank data can't show whether cash came out (a real bank checks the ATM's electronic journal). So an ATM case needs the customer's claim and is flagged for the analyst.
+  - *Known simplifications:* the mock bank has no Key Fact Statement data, so the list of disclosed loan charges lives in code. It has no balance history, so the minimum-balance check uses the current balance.
+
+### `tests/test_money.py`
+- **What:** Date edge cases (same day, deadline day, one day late, month ends, year end, leap day, an ATM deadline crossing a leap February), IST versus UTC dates, refusing floats, and the test customer's Rs 12,000 / Rs 700 case.
+- **Why:** Off-by-one errors in day counting are the most likely money bug. Each edge gets its own test.
+
+### `tests/fakes.py`
+- **What:** `FakeBank`, an in-memory stand-in for `BankClient`, plus builders for customers, accounts, loans and transactions.
+- **Why:** Unit tests for Verify run in milliseconds and need no database or Docker.
+- **Key concepts:** *duck typing* (the fake has the same methods as the real client, so Verify can't tell them apart).
+
+### `tests/test_verify.py`
+- **What:** Each mistake type against the fake bank, plus all the cases that must *not* verify: successful, failed or reversed payments, a single genuine card purchase, a fee on an underfunded account, a disclosed loan fee, someone else's transaction. Also the scan mode and claims that disagree with bank data.
+- **Why:** A false "yes" here would promise a customer money the bank doesn't owe. The negative cases matter as much as the positive ones.
+
+### `tests/test_bank_client.py`
+- **What:** The HTTP client against a mocked network (respx). It checks Decimal parsing, IST timestamps, paging, and that 404, 5xx, other 4xx, bad JSON, timeouts and refused connections each become the right typed error.
+- **Why:** Proves the error handling works without needing a broken bank.
+- **Key concepts:** *HTTP mocking* (respx intercepts httpx calls and returns canned responses).
+
+### `tests/test_verify_answer_key.py`
+- **What:** An integration test. It runs Verify through the live mock-bank API for every row of `bank_eval.answer_key` and requires exact Decimal equality on refund, compensation, delay days, dates and type. It also checks the test customer's case (by txn ref and by scan) and that genuine transactions don't verify.
+- **Why:** This is the proof that the code's maths matches the planted ground truth, row by row.
+- **Key concepts:** *admin connection only in the test* (Verify itself only ever sees the read-only API, never the answer key); *integration marker* (needs `docker compose up -d` and a seeded bank, and skips cleanly otherwise).
