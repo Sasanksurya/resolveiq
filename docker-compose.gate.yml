@@ -1,0 +1,9 @@
+# Used only by scripts/stage4_gate.sh, on top of docker-compose.yml, for the
+# throwaway "resolveiq-gate" project. The gate gets its own empty database
+# volume (resolveiq-gate_pgdata), so `down -v` on it never touches the normal
+# stack's data. It borrows the normal stack's model cache so MiniLM and the
+# cross-encoder are not downloaded again.
+volumes:
+  hf-cache:
+    external: true
+    name: resolveiq_hf-cache
