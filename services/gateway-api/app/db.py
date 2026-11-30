@@ -16,9 +16,9 @@ from riq_pipeline.dedup import CaseRef
 
 STATUS_ACTIONS = {"awaiting_approval", "needs_human", "approved", "edited_and_approved", "escalated"}
 JSON_COLUMNS = {"classification", "dedup", "verified", "retrieval", "draft", "needs_human_reasons",
-                "txn_refs", "redaction_counts"}
+                "txn_refs", "redaction_counts", "dedup_facts"}
 PLAIN_COLUMNS = {"status", "rbi_category", "urgency", "final_reply", "decided_by", "decided_at"}
-NOT_AUDITED = {"embedding"}  # vectors are noise in an audit trail
+NOT_AUDITED = {"embedding", "dedup_facts"}  # vectors and hashes are noise in an audit trail
 # Verify's facts give the list its "age vs RBI deadline" columns (computed by code in Verify).
 VERIFY_COLUMNS = ("verified->>'mistake_type' AS mistake_type, (verified->>'deadline')::date AS rbi_deadline, "
                   "(verified->>'delay_days')::int AS delay_days")
@@ -148,10 +148,11 @@ class CaseRepo:
 
     def earlier_cases(self, customer_id: int, exclude_case_id: str) -> list[CaseRef]:
         with self.pool.connection() as conn:
-            rows = conn.execute("SELECT case_id, customer_id, txn_refs, created_at, embedding FROM riq.cases "
+            rows = conn.execute("SELECT case_id, customer_id, txn_refs, created_at, embedding, dedup_facts FROM riq.cases "
                                 "WHERE customer_id = %s AND case_id <> %s ORDER BY created_at DESC LIMIT 200",
                                 (customer_id, exclude_case_id)).fetchall()
         return [CaseRef(case_id=r["case_id"], customer_id=r["customer_id"], txn_refs=r["txn_refs"] or [],
                         created_at=r["created_at"],
-                        embedding=None if r["embedding"] is None else list(r["embedding"].to_list()))
+                        embedding=None if r["embedding"] is None else list(r["embedding"].to_list()),
+                        facts=r["dedup_facts"])
                 for r in rows]
