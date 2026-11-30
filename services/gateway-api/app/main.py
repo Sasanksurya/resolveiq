@@ -118,7 +118,7 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
         redacted = redact(body.text)
         facts = extract_facts(body.text)  # raw text: ids are hashed, never stored as values
         case_id, created = repo.create_case(client, idempotency_key, digest, body.customer_id, body.txn_ref,
-                                            redacted.text, redacted.counts)
+                                            redacted.text, redacted.counts, facts.model_dump())
         if not created:
             return _replay(repo, repo.find_idempotent(client, idempotency_key), digest)
         case = repo.get(case_id)

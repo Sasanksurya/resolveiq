@@ -143,6 +143,18 @@ def test_refiling_the_same_complaint_with_a_new_key_is_flagged_duplicate(client)
     assert c["dedup"]["status"] == "exact_duplicate" and c["dedup"]["duplicate_of"] == first
 
 
+def test_reworded_refiling_without_a_ref_is_a_possible_duplicate_on_facts(client, db) -> None:
+    first = file(client, key="idem-key-C001", txn_ref=None).json()["case_id"]
+    stored = db.execute("SELECT dedup_facts FROM riq.cases WHERE case_id = %s", (first,)).fetchone()[0]
+    assert stored["amounts"] == ["12000.00"] and stored["dates"] == ["2026-11-20"]   # saved at intake
+    assert stored["ids"] and "freshmart" not in str(stored)                           # identifier only hashed
+    reworded = "20/11/2026 ko freshmart.store@okaxis ko INR 12000 bheje, paise kat gaye par unko mile nahi."
+    second = file(client, key="idem-key-D001", text=reworded, txn_ref=None).json()["case_id"]
+    c = case(client, second, login(client))
+    assert c["dedup"]["status"] == "possible_duplicate" and c["dedup"]["duplicate_of"] == first
+    assert c["dedup"]["matches"][0]["reason"] == "both"   # the fake embeddings are identical, so cosine fires too
+
+
 # ---------- decisions ----------
 
 

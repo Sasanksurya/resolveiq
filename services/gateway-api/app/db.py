@@ -57,8 +57,12 @@ class CaseRepo:
                                 "WHERE client = %s AND key = %s", (client, key)).fetchone()
 
     def create_case(self, client: str, key: str, body_sha256: str, customer_id: int, txn_ref: str | None,
-                    redacted_text: str, redaction_counts: dict) -> tuple[str, bool]:
-        """Create a case and its idempotency key in one transaction. Returns (case_id, created)."""
+                    redacted_text: str, redaction_counts: dict,
+                    dedup_facts: dict | None = None) -> tuple[str, bool]:
+        """Create a case and its idempotency key in one transaction. Returns (case_id, created).
+
+        dedup_facts is stored here, at intake, so a re-filing that arrives seconds later
+        already sees this case's facts (storing them in the pipeline's dedup step raced)."""
         with self.pool.connection() as conn:
             try:
                 with conn.transaction():
@@ -66,9 +70,10 @@ class CaseRepo:
                     case_id = f"RIQ-{n}"
                     conn.execute(
                         "INSERT INTO riq.cases (case_id, customer_id, txn_ref, source_client, status, "
-                        "redacted_text, redaction_counts, txn_refs) VALUES (%s,%s,%s,%s,'received',%s,%s,%s)",
+                        "redacted_text, redaction_counts, txn_refs, dedup_facts) "
+                        "VALUES (%s,%s,%s,%s,'received',%s,%s,%s,%s)",
                         (case_id, customer_id, txn_ref, client, redacted_text, Jsonb(redaction_counts),
-                         Jsonb([txn_ref] if txn_ref else [])))
+                         Jsonb([txn_ref] if txn_ref else []), None if dedup_facts is None else Jsonb(dedup_facts)))
                     conn.execute("INSERT INTO riq.idempotency_keys (client, key, body_sha256, case_id) "
                                  "VALUES (%s,%s,%s,%s)", (client, key, body_sha256, case_id))
                     self._audit(conn, case_id, f"bank:{client}", "received", None,
