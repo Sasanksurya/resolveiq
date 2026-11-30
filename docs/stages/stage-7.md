@@ -19,11 +19,11 @@ Sources: `docs/PROJECT_PLAN.md` (Stage 7 + items deferred from Stage 6), `docs/s
 
 ## Sessions
 
-### Session 1 — Production images
+### Session 1 — Production images *(done 30 Nov)*
 Multi-stage Dockerfiles (build venv in one stage, copy only the venv + code into a slim runtime), `.dockerignore`, non-root, `/health` on HTTP services, a heartbeat file for the worker and notifier. New: `LLM_PROVIDER=mock`, `WORKER_OUTBOX`, `python -m app.notifier_service`, frontend nginx image.
 **Done when:** all four images build and the unit tests still pass.
 
-### Session 2 — Helm chart + Secret
+### Session 2 — Helm chart + Secret *(chart done; first install overloaded the laptop, see learning log)*
 `deploy/helm/resolveiq`: gateway, pipeline-worker, ml-service, mock-bank, notification-service, frontend, Postgres (pgvector), Redis, bootstrap Job. `scripts/k8s_up.sh` (kind + ingress + metrics-server + image load), `scripts/k8s_secret.sh`.
 **Done when:** `helm install` on a new cluster gives all pods Ready.
 
@@ -31,7 +31,7 @@ Multi-stage Dockerfiles (build venv in one stage, copy only the venv + code into
 Liveness/readiness (and startup for ml-service) probes, requests/limits on every container, HPA on the worker (CPU 60 %, 1→2), ingress `riq.localhost` → frontend `/`, gateway `/v1`, `/health`.
 **Done when:** a complaint posted through the ingress is processed.
 
-### Session 4 — Deferred from Stage 6 *(skip if weekly usage is the blocker)*
+### Session 4 — Deferred from Stage 6 *(done 30 Nov)*
 Signed bank webhook with retries + dead-letter, `GET /v1/complaints/{case_id}/status` (customer-safe status + message), status messages (Registered / In progress / Resolved) written to the outbox, "My complaints" page in the frontend.
 **Done when:** tests cover signature, replay window, retries → dead letter, and the status endpoint.
 

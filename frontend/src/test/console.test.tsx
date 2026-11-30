@@ -133,3 +133,26 @@ describe("file a complaint (customer view)", () => {
     expect(keys[0]).toBe(keys[1]);
   });
 });
+
+describe("my complaints", () => {
+  it("shows each complaint's status and its status messages", async () => {
+    const fetchSpy = mockFetch({
+      "/intake/customers/201/complaints": () => json([
+        { case_id: "RIQ-10042", status: "Resolved", filed_at: "2026-11-30T10:00:00Z", updated_at: "2026-11-30T10:05:00Z",
+          messages: [
+            { status: "Registered", text: "ResolveIQ: your complaint RIQ-10042 is registered.", at: "2026-11-30T10:00:02Z" },
+            { status: "Resolved", text: "ResolveIQ: complaint RIQ-10042 is resolved.", at: "2026-11-30T10:05:02Z" },
+          ] },
+      ]),
+    });
+    renderApp("/my");
+    expect(await screen.findByText("RIQ-10042")).toBeInTheDocument();
+    expect(screen.getByText("Resolved")).toBeInTheDocument();
+    const inbox = screen.getByRole("list", { name: "messages for RIQ-10042" });
+    expect(inbox).toHaveTextContent("is registered");
+    expect(inbox).toHaveTextContent("is resolved");
+    expect(String(fetchSpy.mock.calls[0][0])).toBe("/intake/customers/201/complaints");
+    const headers = (fetchSpy.mock.calls[0][1] as RequestInit).headers as Record<string, string>;
+    expect(headers["x-api-key"] ?? headers["X-API-Key"]).toBeUndefined(); // never from the browser
+  });
+});

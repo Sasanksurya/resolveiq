@@ -137,11 +137,11 @@ def test_approval_sends_the_customer_one_email(db, test_db) -> None:
         assert client.post(f"/v1/cases/{case_id}/approve", headers=headers).json()["status"] == "approved"
         assert client.post(f"/v1/cases/{case_id}/approve", headers=headers).status_code == 409
         repo = client.app.state.repo
-        assert [r["status"] for r in repo.outbox_rows(case_id)] == ["pending"]
+        assert [r["status"] for r in repo.outbox_rows(case_id, "customer_reply")] == ["pending"]
         drain(rt, 3)
         [mail] = sender.sent
         assert mail.to == ME and case_id in mail.subject and "Rs 12,700.00" in mail.body
-        assert [(r["status"], r["attempts"]) for r in repo.outbox_rows(case_id)] == [("sent", 1)]
+        assert [(r["status"], r["attempts"]) for r in repo.outbox_rows(case_id, "customer_reply")] == [("sent", 1)]
         drain(rt, 3)
         assert len(sender.sent) == 1                            # never sent twice
 
@@ -155,7 +155,7 @@ def test_test_mode_blocks_customers_not_on_the_allowlist(db, test_db) -> None:
         client.post(f"/v1/cases/{case_id}/approve", headers=login(client))
         drain(rt, 2)
         assert rec.sent == []
-        assert client.app.state.repo.outbox_rows(case_id)[0]["status"] == "blocked"
+        assert client.app.state.repo.outbox_rows(case_id, "customer_reply")[0]["status"] == "blocked"
 
 
 def test_outbox_retries_then_dead_letters_with_an_alert(db, test_db) -> None:
@@ -167,9 +167,9 @@ def test_outbox_retries_then_dead_letters_with_an_alert(db, test_db) -> None:
                          sleep=lambda _: None)
         outbox = OutboxSender(client.app.state.repo, flaky, lambda cid: ME, rt.outbox.alerter,
                               max_attempts=2, base_delay_s=0)
-        assert [r["status"] for r in outbox.run_once()] == ["retry"]
-        assert [r["status"] for r in outbox.run_once()] == ["dead"]
-        assert client.app.state.repo.outbox_rows(case_id)[0]["status"] == "dead"
+        assert [r["status"] for r in outbox.run_once() if r["kind"] == "customer_reply"] == ["retry"]
+        assert [r["status"] for r in outbox.run_once() if r["kind"] == "customer_reply"] == ["dead"]
+        assert client.app.state.repo.outbox_rows(case_id, "customer_reply")[0]["status"] == "dead"
         assert [a.to for a in sender.sent] == ["ops@example.org"]
 
 

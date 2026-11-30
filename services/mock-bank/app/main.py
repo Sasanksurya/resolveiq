@@ -11,6 +11,7 @@ from psycopg_pool import ConnectionPool, PoolTimeout
 from app.config import Settings, get_settings
 from app.db import make_pool
 from app.models import Account, Customer, Health, Loan, Transaction, TransactionPage
+from app.webhooks import router as webhook_router
 
 TXN_COLUMNS = (
     "id, txn_ref, account_id, loan_id, channel, direction, amount, status, "
@@ -39,6 +40,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
+    app.include_router(webhook_router)
 
     @app.get("/health", response_model=Health)
     def health(request: Request) -> Health | JSONResponse:

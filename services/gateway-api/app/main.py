@@ -35,6 +35,7 @@ from app.config import Settings, get_settings
 from app.db import CaseRepo, make_checkpointer_pool, make_pool
 from app.models import (
     CaseDetail,
+    CaseStatus,
     CaseSummary,
     ComplaintAccepted,
     ComplaintIn,
@@ -153,6 +154,21 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
         background.add_task(pipeline_of(request).start, case_id, body.customer_id, body.txn_ref, redacted.text,
                             case["created_at"].isoformat(), facts.model_dump())
         return ComplaintAccepted(case_id=case_id, status="received")
+
+    @app.get("/v1/complaints/{case_id}/status", response_model=CaseStatus)
+    def complaint_status(case_id: str, request: Request,
+                         client: Annotated[str, Depends(require_bank_client)]) -> CaseStatus:
+        """Customer-safe status (Registered / In progress / Resolved) and the status messages sent."""
+        views = repo_of(request).status_views(case_id=case_id, limit=1)
+        if not views:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "case not found")
+        return CaseStatus(**views[0])
+
+    @app.get("/v1/customers/{customer_id}/complaints", response_model=list[CaseStatus])
+    def customer_complaints(customer_id: int, request: Request,
+                            client: Annotated[str, Depends(require_bank_client)]) -> list[CaseStatus]:
+        """The "My complaints" page: one customer's cases, newest first."""
+        return [CaseStatus(**v) for v in repo_of(request).status_views(customer_id=customer_id)]
 
     def _replay(repo: CaseRepo, seen: dict, digest: str) -> ComplaintAccepted:
         if seen["body_sha256"] != digest:

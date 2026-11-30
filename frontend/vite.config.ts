@@ -3,6 +3,7 @@
 //
 // /v1/*                 -> gateway (the console's own calls; the JWT goes in the browser's request)
 // /intake/complaints    -> gateway POST /v1/complaints, with X-API-Key added HERE.
+// /intake/customers/N/complaints -> gateway GET /v1/customers/N/complaints ("My complaints"), same key.
 //
 // This file runs in Node, never in the browser. BANK_API_KEY is read from the repo's
 // .env without a VITE_ prefix, so Vite never puts it in the bundle; a test scans dist/
@@ -23,6 +24,17 @@ export default defineConfig(({ mode }) => {
       host: "127.0.0.1",
       proxy: {
         "/v1": { target: gateway, changeOrigin: true },
+        "/intake/customers": {
+          target: gateway,
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/intake\/customers\//, "/v1/customers/"),
+          configure: (proxy) => {
+            proxy.on("proxyReq", (proxyReq) => {
+              proxyReq.removeHeader("x-api-key");
+              if (bankKey) proxyReq.setHeader("x-api-key", bankKey);
+            });
+          },
+        },
         "/intake/complaints": {
           target: gateway,
           changeOrigin: true,

@@ -15,6 +15,22 @@ from psycopg_pool import ConnectionPool
 from riq_pipeline.dedup import CaseRef
 
 APPROVED = {"approved", "edited_and_approved"}
+# Customer-facing status (the "My complaints" page and the status endpoint).
+PUBLIC_STATUS = {"received": "Registered", "processing": "In progress", "awaiting_approval": "In progress",
+                 "needs_human": "In progress", "escalated": "In progress", "approved": "Resolved",
+                 "edited_and_approved": "Resolved"}
+STATUS_KIND = {"Registered": "status_registered", "In progress": "status_in_progress", "Resolved": "status_resolved"}
+STATUS_TEXT = {
+    "status_registered": "ResolveIQ: your complaint {case_id} is registered. We will update you here.",
+    "status_in_progress": "ResolveIQ: we are working on complaint {case_id}.",
+    "status_resolved": "ResolveIQ: complaint {case_id} is resolved. Our reply has been sent to your email.",
+}
+
+
+def status_text(kind: str, case_id: str) -> str:
+    return STATUS_TEXT[kind].format(case_id=case_id)
+
+
 STATUS_ACTIONS = {"awaiting_approval", "needs_human", "approved", "edited_and_approved", "escalated"}
 JSON_COLUMNS = {"classification", "dedup", "verified", "retrieval", "draft", "needs_human_reasons",
                 "txn_refs", "redaction_counts", "dedup_facts"}
@@ -81,6 +97,7 @@ class CaseRepo:
                                 {"customer_id": customer_id, "txn_ref": txn_ref,
                                  "redaction_counts": redaction_counts})
                     self._audit(conn, case_id, "system", "redacted", None, {"redaction_counts": redaction_counts})
+                    self._status_message(conn, case_id, "received")
                 return case_id, True
             except psycopg.errors.UniqueViolation:  # same key raced in from another request
                 row = self.find_idempotent(client, key)
@@ -117,8 +134,20 @@ class CaseRepo:
                     {"body_chars": len(decision["body"])} if decision.get("body") else {})
             self._audit(conn, case_id, actor, action, {c: before.get(c) for c in audited} or None, after)
             if changes.get("status") in APPROVED:  # same transaction as the approval: never lost
-                conn.execute("INSERT INTO riq.outbox (case_id, kind, channel) VALUES (%s, 'customer_reply', 'email') "
-                             "ON CONFLICT (case_id, kind, channel) DO NOTHING", (case_id,))
+                conn.execute("INSERT INTO riq.outbox (case_id, kind, channel) VALUES (%s, 'customer_reply', 'email'), "
+                             "(%s, 'bank_webhook', 'webhook') ON CONFLICT (case_id, kind, channel) DO NOTHING",
+                             (case_id, case_id))
+            if changes.get("status"):
+                self._status_message(conn, case_id, changes["status"])
+
+    @staticmethod
+    def _status_message(conn: psycopg.Connection, case_id: str, status: str) -> None:
+        """One simulated-SMS status message per public status (Registered / In progress /
+        Resolved), written in the same transaction as the change; the unique key makes it once."""
+        kind = STATUS_KIND.get(PUBLIC_STATUS.get(status, ""))
+        if kind:
+            conn.execute("INSERT INTO riq.outbox (case_id, kind, channel) VALUES (%s, %s, 'inbox') "
+                         "ON CONFLICT (case_id, kind, channel) DO NOTHING", (case_id, kind))
 
     @staticmethod
     def _db_value(column: str, value: Any) -> Any:
@@ -136,10 +165,32 @@ class CaseRepo:
 
     # ---------- outbox ----------
 
-    def outbox_rows(self, case_id: str) -> list[dict]:
+    def outbox_rows(self, case_id: str, kind: str | None = None) -> list[dict]:
         with self.pool.connection() as conn:
             return conn.execute("SELECT id, case_id, kind, channel, status, attempts, last_error, sent_at "
-                                "FROM riq.outbox WHERE case_id = %s ORDER BY id", (case_id,)).fetchall()
+                                "FROM riq.outbox WHERE case_id = %s AND (%s::text IS NULL OR kind = %s) ORDER BY id",
+                                (case_id, kind, kind)).fetchall()
+
+    def status_views(self, customer_id: int | None = None, case_id: str | None = None,
+                     limit: int = 50) -> list[dict]:
+        """Customer-safe view: public status and the status messages already delivered.
+        No complaint text, amounts or reply body."""
+        with self.pool.connection() as conn:
+            cases = conn.execute(
+                "SELECT case_id, status, created_at, updated_at FROM riq.cases "
+                "WHERE (%s::bigint IS NULL OR customer_id = %s) AND (%s::text IS NULL OR case_id = %s) "
+                "ORDER BY created_at DESC LIMIT %s", (customer_id, customer_id, case_id, case_id, limit)).fetchall()
+            ids = [c["case_id"] for c in cases]
+            msgs = conn.execute("SELECT case_id, kind, sent_at FROM riq.outbox WHERE case_id = ANY(%s) "
+                                "AND channel = 'inbox' AND status = 'logged' ORDER BY id", (ids,)).fetchall()
+        by_case: dict[str, list[dict]] = {}
+        for m in msgs:
+            by_case.setdefault(m["case_id"], []).append(
+                {"status": next(k for k, v in STATUS_KIND.items() if v == m["kind"]),
+                 "text": status_text(m["kind"], m["case_id"]), "at": m["sent_at"]})
+        return [{"case_id": c["case_id"], "status": PUBLIC_STATUS.get(c["status"], "In progress"),
+                 "filed_at": c["created_at"], "updated_at": c["updated_at"],
+                 "messages": by_case.get(c["case_id"], [])} for c in cases]
 
     # ---------- reads ----------
 

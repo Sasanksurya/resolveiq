@@ -140,6 +140,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/complaints/{case_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Complaint Status
+         * @description Customer-safe status (Registered / In progress / Resolved) and the status messages sent.
+         */
+        get: operations["complaint_status_v1_complaints__case_id__status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/customers/{customer_id}/complaints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Customer Complaints
+         * @description The "My complaints" page: one customer's cases, newest first.
+         */
+        get: operations["customer_complaints_v1_customers__customer_id__complaints_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -218,6 +258,31 @@ export interface components {
             /** Urgency */
             urgency: string | null;
             verified: components["schemas"]["VerifiedFacts"] | null;
+        };
+        /**
+         * CaseStatus
+         * @description What a customer may see: no complaint text, amounts or reply body.
+         */
+        CaseStatus: {
+            /** Case Id */
+            case_id: string;
+            /**
+             * Filed At
+             * Format: date-time
+             */
+            filed_at: string;
+            /** Messages */
+            messages: components["schemas"]["StatusMessage"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "Registered" | "In progress" | "Resolved";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** CaseSummary */
         CaseSummary: {
@@ -444,6 +509,8 @@ export interface components {
              * @enum {string}
              */
             kind: "exact" | "possible";
+            /** Reason */
+            reason?: ("similarity" | "facts" | "both") | null;
             /** Shared Txn Refs */
             shared_txn_refs?: string[];
             /** Similarity */
@@ -527,6 +594,18 @@ export interface components {
             vector_rank?: number | null;
             /** Verbatim */
             verbatim: boolean;
+        };
+        /** StatusMessage */
+        StatusMessage: {
+            /** At */
+            at?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "Registered" | "In progress" | "Resolved";
+            /** Text */
+            text: string;
         };
         /** Token */
         Token: {
@@ -861,6 +940,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComplaintAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    complaint_status_v1_complaints__case_id__status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    customer_complaints_v1_customers__customer_id__complaints_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseStatus"][];
                 };
             };
             /** @description Validation Error */

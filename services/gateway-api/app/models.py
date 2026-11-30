@@ -94,3 +94,18 @@ class CaseDetail(CaseSummary):
 class DecisionOut(BaseModel):
     case_id: str
     status: Status
+
+
+class StatusMessage(BaseModel):
+    status: Literal["Registered", "In progress", "Resolved"]
+    text: str
+    at: datetime | None = None
+
+
+class CaseStatus(BaseModel):
+    """What a customer may see: no complaint text, amounts or reply body."""
+    case_id: str
+    status: Literal["Registered", "In progress", "Resolved"]
+    filed_at: datetime
+    updated_at: datetime
+    messages: list[StatusMessage]
