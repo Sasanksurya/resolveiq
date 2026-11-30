@@ -633,3 +633,11 @@ A plain-English note for every new file: what it does, why it exists, and the ke
   - an HPA "pass" that happened before any load proves nothing (the check now starts from 1 replica);
   - `kubectl delete --force` removes the pod object at once, but the container dies a moment later, so it can't prove "killed mid-job". The check now SIGKILLs the worker process from the node, right after it reserves a job.
   - *Key concepts:* *orphaned job* (reserved, never acknowledged; reclaimed when its lease expires: here 64 s after the crash for a 60 s lease); *a test must be able to fail* (several early passes were really timing luck).
+
+---
+
+## 2026-11-30 · Stage 8 Session 1: Python SDK and shadow mode (branch `feat/stage-8-llmops`)
+
+- **`docs/stages/stage-8.md`:** the Stage 8 plan and its decisions (no Groq calls, prompts in versioned files, Langfuse optional, MLflow for quality runs).
+- **`sdk/python/` (package `resolveiq`):** a small client for the bank: `complaints.create` (always sends an `Idempotency-Key`), `complaints.status`, `complaints.wait_until`, `customers.complaints`, `webhooks.verify` / `sign`. One dependency (httpx); tests use `httpx.MockTransport` and a signature made by the gateway's own signer. *Key concepts:* *SDK as a contract* (the bank codes against method names, not URLs); *verify the raw body* (re-serialising JSON changes the bytes and breaks the HMAC); *cross-implementation test vector* (a value produced by one implementation and checked by the other).
+- **`SHADOW_MODE` (`app/notify.py`):** with `SHADOW_MODE=1` the outbox records customer replies and bank webhooks as `logged` ("shadow mode: not sent") and logs the reply instead of sending it. *Key concept:* *shadow deployment* (run a new prompt or model on real traffic with its output hidden, then compare).

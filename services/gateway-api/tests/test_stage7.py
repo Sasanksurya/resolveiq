@@ -117,3 +117,27 @@ def test_status_endpoint_is_customer_safe(db, test_db) -> None:
         mine = client.get("/v1/customers/201/complaints", headers=key).json()
         assert [c["case_id"] for c in mine] == [case_id]
         assert client.get("/v1/customers/202/complaints", headers=key).json() == []
+
+
+# ---------- shadow mode (Stage 8) ----------
+
+
+def test_shadow_mode_runs_everything_but_sends_nothing(db, test_db) -> None:
+    with stack(test_db) as (client, queue, rt, sender, _, _):
+        case_id = _approved_case(client, rt)
+        events = []
+        outbox = OutboxSender(client.app.state.repo, rt.outbox.notifier, lambda cid: ME, None, shadow=True,
+                              webhook=lambda e: (events.append(e), ("sent", "webhook 200"))[1])
+        outbox.run_once(limit=20)
+        rows = {r["kind"]: (r["status"], r["last_error"]) for r in client.app.state.repo.outbox_rows(case_id)}
+        assert rows["customer_reply"] == ("logged", "shadow mode: not sent")
+        assert rows["bank_webhook"] == ("logged", "shadow mode: not sent")
+        assert rows["status_resolved"][0] == "logged"          # internal status messages still recorded
+        assert sender.sent == [] and events == []               # no email, no webhook
+
+
+def test_shadow_mode_flag(monkeypatch) -> None:
+    from app.notify import shadow_mode
+
+    assert shadow_mode({}) is False and shadow_mode({"SHADOW_MODE": "1"}) is True
+    assert shadow_mode({"SHADOW_MODE": "true"}) is True and shadow_mode({"SHADOW_MODE": "0"}) is False

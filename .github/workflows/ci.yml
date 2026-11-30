@@ -39,7 +39,7 @@ jobs:
       fail-fast: false
       matrix:
         project: [services/mock-bank, services/ml-service, services/pipeline-worker, services/gateway-api,
-                  services/notification-service, pipelines, eval]
+                  services/notification-service, pipelines, eval, sdk/python]
     services:
       postgres:
         image: pgvector/pgvector:pg17

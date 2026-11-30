@@ -14,6 +14,7 @@ ingress:
 config:
   LLM_PROVIDER: mock              # offline model: no Groq calls from the cluster
   NOTIFY_MODE: console            # nothing leaves the cluster
+  SHADOW_MODE: "0"                # 1 = run everything, send nothing (replies logged)
   VERIFY_AS_OF_DATE: "2026-11-28" # matches the mock bank's answer key
   CLASSIFIER_CONFIDENCE_THRESHOLD: "0.75"
   DEDUP_WINDOW_DAYS: "7"

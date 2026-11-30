@@ -35,6 +35,11 @@ FOOTER = ("\n\n-- \nCase {case_id}. ResolveIQ (simulated bank, test data only). 
           "Please quote the case id if you reply.")
 
 
+def shadow_mode(env: dict[str, str] | None = None) -> bool:
+    env = os.environ if env is None else env
+    return (env.get("SHADOW_MODE") or "0").strip().lower() in {"1", "true", "yes"}
+
+
 def alert_address(env: dict[str, str] | None = None) -> str | None:
     env = os.environ if env is None else env
     explicit = (env.get("ALERT_EMAIL") or "").strip()
@@ -87,8 +92,10 @@ class OutboxSender:
     def __init__(self, repo: CaseRepo, notifier: Notifier, contact_of: Callable[[int], str | None],
                  alerter: Alerter | None = None, max_attempts: int | None = None,
                  base_delay_s: float = 5.0, max_delay_s: float = 300.0,
-                 webhook: WebhookPoster | None | Literal["env"] = "env") -> None:
+                 webhook: WebhookPoster | None | Literal["env"] = "env", shadow: bool | None = None) -> None:
         self.repo, self.notifier, self.contact_of, self.alerter = repo, notifier, contact_of, alerter
+        # SHADOW_MODE=1: everything runs, nothing reaches the customer or the bank; replies are logged.
+        self.shadow = shadow_mode() if shadow is None else shadow
         self.webhook = poster_from_env() if webhook == "env" else webhook
         self.max_attempts = max_attempts or int(os.environ.get("OUTBOX_MAX_ATTEMPTS") or DEFAULT_OUTBOX_MAX_ATTEMPTS)
         self.base_delay_s, self.max_delay_s = base_delay_s, max_delay_s
@@ -142,6 +149,10 @@ class OutboxSender:
             text = status_text(row["kind"], row["case_id"])
             log.info(json.dumps({"event": "status_message", "case_id": row["case_id"], "kind": row["kind"]}))
             return "logged", text
+        if self.shadow and row["kind"] in {"customer_reply", "bank_webhook"}:
+            log.info(json.dumps({"event": "shadow_not_sent", "case_id": row["case_id"], "kind": row["kind"],
+                                 "reply": row["final_reply"]}))
+            return "logged", "shadow mode: not sent"
         if row["kind"] == "bank_webhook":
             return self._webhook(row)
         if not row["final_reply"]:
