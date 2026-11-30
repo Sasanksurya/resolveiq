@@ -47,3 +47,21 @@ Sources: `docs/PROJECT_PLAN.md` (Stage 9), `docs/stages/stage-8.md`.
 6. retention prunes old files
 7. `helm lint` passes with the CronJob
 8. RIQ-10002 unchanged
+
+## Gate result (30 Nov 2026): **PASS**, 9/9
+
+Run with `scripts/stage9_gate.sh` (evidence: [stage-9-gate.md](stage-9-gate.md)). Compose kept running; no Groq calls; one alert email to the allowlisted address; nothing else sent.
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Every service exposes `/metrics` (gateway, worker, notifier, ml-service; 4/4 Prometheus targets up; JSON logs carry the case id) | PASS |
+| 2 | Grafana dashboard shows live data (13/15 panels; the 2 empty ones count events that didn't happen: 5xx, LLM fallbacks) | PASS |
+| 3 | A simulated dead-letter fires an alert email (46 s from dead job to email) | PASS |
+| 4 | A backup is created (29 MB, checksum verified) | PASS |
+| 5 | The restore drill matches RIQ-10002 (restore 12 s, 15/15 tables) | PASS |
+| 6 | Retention prunes files older than 7 days (8 and 10 days pruned, 6 kept) | PASS |
+| 7 | `helm lint` passes with the backup CronJob | PASS |
+| 8 | Alert rules pass promtool unit tests (extra) | PASS |
+| 9 | RIQ-10002 unchanged | PASS |
+
+What the gate does not cover: Prometheus/Grafana inside Kubernetes (the chart has scrape annotations, but no monitoring stack is deployed there; kind stayed off), and the plan's incident drill + postmortem (turn off Groq, kill a pod), which is still open for the full Stage 9 gate.

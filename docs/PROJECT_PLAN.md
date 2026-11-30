@@ -439,10 +439,11 @@ Build in 10 stages, with no calendar weeks. The moment a stage passes its gate c
 
 **Stage 9 — Monitoring, backups and incident drill**
 
-- [ ] Prometheus and Grafana dashboard, alert rules, daily backup with a tested restore
-- [ ] Incident drill (turn off Groq, kill a pod); runbook and postmortem written
+- [x] Prometheus and Grafana dashboard, alert rules, daily backup with a tested restore
+- [ ] Incident drill (turn off Groq, kill a pod); runbook and postmortem written (runbooks done; drill and postmortem open)
 
 *Gate:* a restore has actually worked, and the postmortem is in the repo.
+*Session gate (30 Nov 2026):* **PASS**, 9/9 ([stage-9.md](stages/stage-9.md), [stage-9-gate.md](stages/stage-9-gate.md)). A restore has worked; the incident drill and postmortem are still needed for the plan's full Stage 9 gate.
 
 **Stage 10 — Launch**
 
