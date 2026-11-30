@@ -21,7 +21,7 @@ import mlflow
 import pandas as pd
 from sklearn.metrics import classification_report
 
-from ml_service import llm_eval, tracking
+from ml_service import llm_eval, promotion, tracking
 from ml_service.data import SEED, Split, load_split
 from ml_service.models import EmbeddingLGBM, fit_embedding_lgbm, fit_tfidf_logreg, macro_f1
 
@@ -63,6 +63,7 @@ def score_on_test(t: Trained, test: pd.DataFrame) -> None:
     report = classification_report(test["label"], pred, zero_division=0, digits=3)
     with mlflow.start_run(run_id=t.run_id):
         mlflow.log_metrics({k: v for k, v in row.items() if k.startswith("test_") and isinstance(v, float)})
+        promotion.log_eval(test["label"].tolist(), list(pred))  # per-category F1 for the promotion gate
         mlflow.log_text(report, "test_classification_report.txt")
     log.info("%s per-class report on test:\n%s", t.name, report)
 
