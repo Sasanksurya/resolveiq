@@ -2,9 +2,9 @@
 
   * exact duplicate: same customer and a transaction ref in common.
   * possible duplicate: same customer, filed within DEDUP_WINDOW_DAYS, and
-    embedding cosine similarity >= DEDUP_SIM_THRESHOLD. Marked provisional:
-    the threshold is a placeholder until it is tuned on 200 hand-labelled pairs
-    (an open Stage 3 item). The analyst decides.
+    embedding cosine similarity >= DEDUP_SIM_THRESHOLD. 0.81 was tuned on 200
+    hand-labelled pairs (eval/dedup/tune_report.md): precision 0.90, recall 0.18.
+    It's a careful flag, not a full catch; the analyst decides.
 
 Pure functions over the cases passed in; Session 4 reads earlier cases from Postgres.
 """
@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from riq_pipeline.config import load_env
 
 DEFAULT_WINDOW_DAYS = 7
-DEFAULT_SIM_THRESHOLD = 0.85  # provisional
+DEFAULT_SIM_THRESHOLD = 0.81  # tuned: eval/dedup/tune_report.md
 
 
 class CaseRef(BaseModel):

@@ -374,7 +374,7 @@ Build in 10 stages, with no calendar weeks. The moment a stage passes its gate c
 **Stage 3 — Classifier and de-duplication**
 
 - [ ] TF-IDF baseline, embeddings + LightGBM, LLM zero-shot comparison; all logged in MLflow
-- [ ] Duplicate detection tuned on 200 hand-labelled pairs
+- [x] Duplicate detection tuned on 200 hand-labelled pairs (threshold 0.81: precision 0.90, 95% CI 0.75–1.00; recall 0.18)
 
 *Gate:* a results table comparing all three classifiers on a held-out split.
 

@@ -33,6 +33,7 @@ Built in a separate worktree (`~/projects/resolveiq-stage6`), so the Groq script
 - **Model (c): 345/500** (196 at the start of the night). Each 45-minute retry got another 14–17 rows, because Groq's daily token limit is a rolling 24-hour window. The 10:39 run got 53 rows as yesterday's usage aged out. The script stops at 11:00, so no more runs today.
 - **Scorecard cache fill: not started.** That's step 2, which only runs once model (c) is complete. 0 of about 288 second opinions are cached, so there's no `baseline.json` yet.
 - There are no log entries between 09:07 and 10:39. The machine probably slept, so one or two retries were missed.
+- Final log line (11:00 IST): `model_c_done=0 (345/500 cached answers) fill_done=0 (0 cached second opinions)`. The script exited on its own.
 - The answers are saved locally after every run, so nothing is lost. Rerunning `uv run python -m ml_service.llm_eval` (in `services/ml-service`) resumes at row 346.
 
 ## Failures and caveats
@@ -41,6 +42,14 @@ Built in a separate worktree (`~/projects/resolveiq-stage6`), so the Groq script
 - The Groq work just didn't finish. At the current rate (about 150k usable tokens a day), model (c) needs **about one more day**, and the scorecard fill (about 191k tokens) needs **about 1–2 more days**.
 - Not tested end to end: `scripts/ci_stack.sh` and the CI scorecard job (they need the cache), and the Stage 6 queue inside the real gateway (not wired yet; that's Session 3).
 - Not done: branch protection on `main` (your call), and the `GROQ_API_KEY` GitHub secret (so the LLM PR job skips for now).
+
+## De-dup result (after the night, from your labels)
+
+- You labelled all 200 pairs: 99 dup, 87 not dup, 14 unsure (left out). Your labels agree with the builder's intent on 150/150 synthetic pairs.
+- `dedup_tune` chose a **threshold of 0.81**, the lowest with precision ≥ 0.90: **precision 0.900** (bootstrap 95% CI 0.75–1.00) and **recall 0.182** (TP 18, FP 2, FN 81, TN 85). Both false positives are real CFPB pairs.
+- What this means: plain embedding similarity is a careful flag that misses most re-filings. It caught 5 of 59 retold complaints and 0 of 16 told in another language. To catch 80% you'd need a threshold of 0.60, at precision 0.83.
+- Applied: `DEDUP_SIM_THRESHOLD=0.81` in `dedup.py` and `.env.example` ("provisional" removed). The Stage 3 de-dup box is ticked in PROJECT_PLAN, with the README and stage-5 progress updated. Tests: pipeline-worker 249 passed + 2 skipped, eval 45 passed. Report: [eval/dedup/tune_report.md](../eval/dedup/tune_report.md).
+- Not built (idea): match on the amount and date pulled from the complaint text, plus cosine. That would likely catch far more re-filings at the same precision.
 
 ## Credentials you need to add (in `.env`, never committed)
 
@@ -56,7 +65,7 @@ Built in a separate worktree (`~/projects/resolveiq-stage6`), so the Groq script
 1. **Resume Groq** (one command; it continues where it stopped and stops itself at the given time):
    `cd ~/projects/resolveiq && setsid nohup scripts/overnight_groq.sh >/dev/null 2>&1 &` (edit `STOP_AT_IST` in the script first if you want it to run past 11:00).
 2. When model (c) hits 500/500, ask me to finish Session 1 (README classifier table, PROJECT_PLAN tick). When the scorecard fill is valid, ask me to commit the cache and write `eval/baseline.json`.
-3. **Your manual jobs:** fill in `eval/golden/HANDCHECK.md`, and label the de-dup pairs with `cd eval && uv run python -m riq_eval.dedup_label`. Then I run `dedup_tune`.
+3. **Your manual job:** fill in `eval/golden/HANDCHECK.md`. (The de-dup labelling is done; see above.)
 4. `gh secret set GROQ_API_KEY` to turn on the PR LLM job.
 5. Add the email and Telegram credentials in the table above, then test with `uv run python -m riq_notify.send ...` (in `services/notification-service`, `NOTIFY_MODE=test`).
 6. Then Stage 5 Session 5 (Langfuse traces) and Stage 6 Session 3 (wire the queue into the gateway), in either order.

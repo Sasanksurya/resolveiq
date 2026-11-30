@@ -169,4 +169,4 @@ GitHub Actions (`.github/workflows/`):
 
 Stage 4 (agent, Verify and analyst console MVP) passed its gate locally on 29 Nov 2026: see "Gate result" in `docs/stages/stage-4.md`. Deployment and the LinkedIn post are follow-ups.
 
-Stage 3 (classifier) is done for models (a) and (b); model (c), Groq zero-shot, resumes on its 500-row sample when the free-tier daily quota frees up. Duplicate-detection tuning (200 labelled pairs) is still open.
+Stage 3 (classifier) is done for models (a) and (b); model (c), Groq zero-shot, resumes on its 500-row sample when the free-tier daily quota frees up. Duplicate detection is tuned on 200 hand-labelled pairs: cosine threshold **0.81**, the lowest with precision ≥ 0.90 (bootstrap 95% CI 0.75–1.00), at a recall of only **0.18**. Embedding similarity alone misses most re-filings, especially ones retold in other words or another language, so a possible-duplicate flag is a careful hint for the analyst. See [eval/dedup/tune_report.md](eval/dedup/tune_report.md).
