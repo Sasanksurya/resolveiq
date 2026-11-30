@@ -30,11 +30,17 @@ Built in a separate worktree (`~/projects/resolveiq-stage6`), so the Groq script
 
 ## Groq progress at the end
 
-*(filled in at the end of the night)*
+- **Model (c): 345/500** (196 at the start of the night). Each 45-minute retry got another 14–17 rows, because Groq's daily token limit is a rolling 24-hour window. The 10:39 run got 53 rows as yesterday's usage aged out. The script stops at 11:00, so no more runs today.
+- **Scorecard cache fill: not started.** That's step 2, which only runs once model (c) is complete. 0 of about 288 second opinions are cached, so there's no `baseline.json` yet.
+- There are no log entries between 09:07 and 10:39. The machine probably slept, so one or two retries were missed.
+- The answers are saved locally after every run, so nothing is lost. Rerunning `uv run python -m ml_service.llm_eval` (in `services/ml-service`) resumes at row 346.
 
 ## Failures and caveats
 
-*(filled in at the end of the night)*
+- Nothing failed. Both CI runs passed on the first attempt: stage-5 [run 46317438171](https://github.com/Sasanksurya/resolveiq/actions/runs/46317438171) (9 jobs) and stage-6 [run 46318093242](https://github.com/Sasanksurya/resolveiq/actions/runs/46318093242) (10 jobs, including notification-service).
+- The Groq work just didn't finish. At the current rate (about 150k usable tokens a day), model (c) needs **about one more day**, and the scorecard fill (about 191k tokens) needs **about 1–2 more days**.
+- Not tested end to end: `scripts/ci_stack.sh` and the CI scorecard job (they need the cache), and the Stage 6 queue inside the real gateway (not wired yet; that's Session 3).
+- Not done: branch protection on `main` (your call), and the `GROQ_API_KEY` GitHub secret (so the LLM PR job skips for now).
 
 ## Credentials you need to add (in `.env`, never committed)
 
@@ -47,4 +53,10 @@ Built in a separate worktree (`~/projects/resolveiq-stage6`), so the Groq script
 
 ## Your next steps
 
-*(filled in at the end of the night)*
+1. **Resume Groq** (one command; it continues where it stopped and stops itself at the given time):
+   `cd ~/projects/resolveiq && setsid nohup scripts/overnight_groq.sh >/dev/null 2>&1 &` (edit `STOP_AT_IST` in the script first if you want it to run past 11:00).
+2. When model (c) hits 500/500, ask me to finish Session 1 (README classifier table, PROJECT_PLAN tick). When the scorecard fill is valid, ask me to commit the cache and write `eval/baseline.json`.
+3. **Your manual jobs:** fill in `eval/golden/HANDCHECK.md`, and label the de-dup pairs with `cd eval && uv run python -m riq_eval.dedup_label`. Then I run `dedup_tune`.
+4. `gh secret set GROQ_API_KEY` to turn on the PR LLM job.
+5. Add the email and Telegram credentials in the table above, then test with `uv run python -m riq_notify.send ...` (in `services/notification-service`, `NOTIFY_MODE=test`).
+6. Then Stage 5 Session 5 (Langfuse traces) and Stage 6 Session 3 (wire the queue into the gateway), in either order.
