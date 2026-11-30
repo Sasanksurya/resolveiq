@@ -30,7 +30,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 MAIN = Path(os.environ.get("MAIN_CHECKOUT", Path.home() / "projects" / "resolveiq"))
 NS, REL, CTX = "resolveiq", "riq", "kind-resolveiq"
-BASE = "http://riq.localhost:8081"
+BASE = "http://127.0.0.1:8081"   # the ingress; Python/glibc doesn't resolve *.localhost,
+HOST = "riq.localhost"            # so the ingress host goes in the Host header
 RESULT_MD = REPO / "docs" / "stages" / "stage-7-gate.md"
 UPI_REF = "UPI684866618892"
 UPI_TEXT = ("My name is Sasank Test. On 20 Nov 2026 I paid Rs 12,000 by UPI to freshmart.store@okaxis "
@@ -80,7 +81,7 @@ def wait(pred, timeout: float, every: float = 3.0):
 
 def http(method: str, path: str, body: dict | None = None, headers: dict | None = None):
     req = urllib.request.Request(BASE + path, method=method, headers={"Content-Type": "application/json",
-                                 **(headers or {})}, data=None if body is None else json.dumps(body).encode())
+                                 "Host": HOST, **(headers or {})}, data=None if body is None else json.dumps(body).encode())
     try:
         with urllib.request.urlopen(req, timeout=20) as r:
             return r.status, json.loads(r.read() or b"null")
@@ -222,10 +223,13 @@ def check_self_heal(auth: dict) -> None:
 
 def check_hpa() -> None:
     try:
-        n, start = 0, time.time()
 
         def replicas() -> int:
             return int(kc("get deploy pipeline-worker -o jsonpath='{.status.replicas}'") or 0)
+        # Start from one worker: start-up CPU can scale it before any load, which proves nothing.
+        log("waiting for the worker to be back at 1 replica before the load starts")
+        assert wait(lambda: replicas() == 1 or None, 420, every=10), "worker never settled at 1 replica"
+        n, start = 0, time.time()
         while time.time() - start < 300 and replicas() < 2:
             for _ in range(5):
                 file_complaint(f"Complaint {secrets.token_hex(4)}: on 20 Nov 2026 my UPI payment of Rs 12,000 "
@@ -235,7 +239,7 @@ def check_hpa() -> None:
         got = replicas()
         cpu = kc("get hpa pipeline-worker -o jsonpath='{.status.currentMetrics[0].resource.current.averageUtilization}'",
                  check=False)
-        record("HPA scales the worker under load", got >= 2,
+        record("HPA scales the worker under load", got >= 2 and n > 0,
                f"{n} complaints in {time.time() - start:.0f} s → worker replicas 1 → {got} (CPU {cpu or '?'} % of request)")
     except Exception as exc:  # noqa: BLE001
         record("HPA scales the worker under load", False, str(exc)[:300])
