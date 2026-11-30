@@ -2,7 +2,7 @@
 
 Made by `uv run python -m riq_eval.build_golden --handcheck` (seed 7). For each row, tick **Reads real** if a customer could plausibly write it, and **Label right** if the expected answer is what a careful analyst would conclude. Write fixes in Notes; fixes go into the templates or the builder, never into golden.jsonl by hand.
 
-Checked by: _____  Date: _____
+Checked by: Sasank Surya Thota  Date: 2026-11-30
 
 ### G020 · bank_mistake · en · web
 Customer 149, API txn_ref: `UPI471167190229`

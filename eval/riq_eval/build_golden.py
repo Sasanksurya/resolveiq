@@ -196,6 +196,13 @@ class Builder:
                             needs_human_reason="exact_duplicate", pii_values=self.payee_pii(txn, body))
             api_ref = txn.txn_ref if in_api else None
             tid = f"{pid}+original"
+            if original.meta["ref_mode"] == "none":
+                # The original never showed its ref (not in the API call, not in the text), so the
+                # pipeline has nothing to exact-match on: this is a possible duplicate (hand-check, G293).
+                # Same text and RNG draws as before; only the label changes.
+                expected = dict(status=None, rbi_category=original.expected["rbi_category"], bank_at_fault=None,
+                                verified=None, dedup="possible_duplicate", pii_values=expected["pii_values"])
+                exact = False
         else:
             body = T.RETOLD[category].format(**self.slots(txn, None))
             body = body[0].upper() + body[1:]
@@ -392,6 +399,8 @@ def check(cases: list[GoldenCase], snap: BankSnapshot) -> list[str]:
                 problems.append(f"{c.id}: duplicate_of {e.duplicate_of} is not an earlier case of this customer")
         if e.dedup == "exact_duplicate" and not (c.txn_ref or (e.duplicate_of and _ref_in_text(c, cases))):
             problems.append(f"{c.id}: exact duplicate without the ref")
+        if e.dedup == "exact_duplicate" and e.duplicate_of and not _original_shows_ref(c, cases):
+            problems.append(f"{c.id}: exact duplicate of {e.duplicate_of}, which never shows its ref")
         for value in e.pii_values:
             if value not in c.text:
                 problems.append(f"{c.id}: PII value {value!r} is not in the text")
@@ -403,6 +412,13 @@ def check(cases: list[GoldenCase], snap: BankSnapshot) -> list[str]:
     if sum(c.llm_subset for c in cases) != 30:
         problems.append(f"llm_subset has {sum(c.llm_subset for c in cases)} cases, want 30")
     return problems
+
+
+def _original_shows_ref(case: GoldenCase, cases: list[GoldenCase]) -> bool:
+    """The pipeline can only exact-match if the ORIGINAL exposed the ref (API field or text)."""
+    original = next(o for o in cases if o.id == case.expected.duplicate_of)
+    ref = original.expected.txn_ref
+    return bool(ref and (original.txn_ref == ref or ref in original.text))
 
 
 def _ref_in_text(case: GoldenCase, cases: list[GoldenCase]) -> bool:
