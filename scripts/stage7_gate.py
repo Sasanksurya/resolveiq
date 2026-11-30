@@ -198,49 +198,54 @@ def check_end_to_end(auth: dict) -> None:
 
 
 def check_self_heal(auth: dict) -> None:
-    """Put a small backlog on the queue so the worker is busy, then force-kill every worker pod
-    while a job is reserved (in the queue's processing list). Require: a replacement pod
-    created after the kill, the reserved job reclaimed after its lease (QUEUE_LEASE_S=60) and
-    its case finished exactly once, and the whole backlog finished."""
+    """Keep the worker busy with a backlog, force-kill every worker pod, and wait until the old
+    pods are gone. Jobs still in the queue's processing list at that moment were reserved by a
+    dead worker and never acknowledged (orphans). Require: a replacement pod created after the
+    kill, every orphan reclaimed after its lease (QUEUE_LEASE_S=60) and its case finished
+    exactly once, and the whole backlog finished."""
     name = "kill a pod → it self-heals"
     q = "riq:q:pipeline"
+
+    def workers() -> list[dict]:
+        return json.loads(kc("get pods -l app.kubernetes.io/name=pipeline-worker -o json"))["items"]
     try:
-        old = kc("get pods -l app.kubernetes.io/name=pipeline-worker -o jsonpath='{.items[*].metadata.name}'").split()
+        old = [p["metadata"]["name"] for p in workers()]
         backlog = [file_complaint(f"Complaint {i} ({secrets.token_hex(3)}): on 20 Nov 2026 my UPI payment of "
                                   f"Rs {1000 + i * 37:,} to shop{i}@okhdfc was debited but never credited.", None)
-                   for i in range(6)]
-        # Block inside the redis pod until a job is reserved, print its id, then kill at once.
-        job_id = kc(f"exec deploy/redis -- sh -c 'for i in $(seq 1200); do j=$(redis-cli LINDEX {q}:processing 0); "
-                    "[ -n \"$j\" ] && echo $j && exit 0; sleep 0.05; done; exit 1'", timeout=90)
+                   for i in range(30)]
+        kc(f"exec deploy/redis -- sh -c 'for i in $(seq 1200); do [ -n \"$(redis-cli LINDEX {q}:processing 0)\" ] "
+           "&& exit 0; sleep 0.05; done; exit 1'", timeout=90)
         killed_at = time.time()
         kc(f"delete pod {' '.join(old)} --grace-period=0 --force --wait=false", check=False)
-        payload = json.loads(kc(f"exec deploy/redis -- redis-cli HGET {q}:job:{job_id} payload"))
-        case_id = payload["case_id"]
-        reserved = job_id in kc(f"exec deploy/redis -- redis-cli LRANGE {q}:processing 0 -1").split()
-        status_at_kill = case_of(case_id, auth)["status"]
-        log(f"killed {old} while job {job_id} ({case_id}, {status_at_kill!r}) was reserved: {reserved}")
-        assert reserved and status_at_kill not in TERMINAL, (
-            f"kill landed after {case_id} finished ({status_at_kill}); rerun the gate")
+        assert wait(lambda: not {p["metadata"]["name"] for p in workers()} & set(old) or None, 60, every=0.5), \
+            "old worker pods did not go away"
+        ready_now = [p["metadata"]["name"] for p in workers() if p["status"].get("containerStatuses")
+                     and all(c.get("ready") for c in p["status"]["containerStatuses"])]
+        orphans = kc(f"exec deploy/redis -- redis-cli LRANGE {q}:processing 0 -1").split()
+        log(f"killed {old}; orphaned jobs {orphans}; workers ready at that moment: {ready_now}")
+        assert not ready_now, "a replacement was already working; orphans are ambiguous, rerun the gate"
+        assert orphans, "the worker was idle when it died (no reserved job); rerun the gate"
+        orphan_cases = [json.loads(kc(f"exec deploy/redis -- redis-cli HGET {q}:job:{j} payload"))["case_id"]
+                        for j in orphans]
 
         def new_ready():
-            pods = json.loads(kc("get pods -l app.kubernetes.io/name=pipeline-worker -o json"))["items"]
-            return [p["metadata"]["name"] for p in pods if p["metadata"]["name"] not in old
+            return [p["metadata"]["name"] for p in workers() if p["metadata"]["name"] not in old
                     and datetime.fromisoformat(p["metadata"]["creationTimestamp"].replace("Z", "+00:00"))
                     .timestamp() >= killed_at - 2
                     and p["status"].get("containerStatuses")
                     and all(c.get("ready") for c in p["status"]["containerStatuses"])] or None
         new = wait(new_ready, 240)
         assert new, "no replacement worker became Ready"
-        done = wait(lambda: all(case_of(c, auth)["status"] in TERMINAL for c in backlog) or None, 420, every=5)
+        done = wait(lambda: all(case_of(c, auth)["status"] in TERMINAL for c in backlog) or None, 480, every=5)
         assert done, "the backlog did not finish after the kill"
         took = time.time() - killed_at
-        case = case_of(case_id, auth)
-        finished = [a for a in case["audit"] if a["action"] in STATUS_ACTIONS]
-        assert len(finished) == 1, f"{case_id} finished {len(finished)} times"
-        record(name, True, f"{len(old)} worker pod(s) force-killed while job {job_id[:8]}… ({case_id}, "
-               f"status {status_at_kill!r}) was reserved; replacement {new[0]} created and Ready; the job was "
-               f"reclaimed after its lease, {case_id} finished once ({case['status']}), and all "
-               f"{len(backlog)} backlog cases finished {took:.0f} s after the kill")
+        for c in orphan_cases:
+            finished = [a for a in case_of(c, auth)["audit"] if a["action"] in STATUS_ACTIONS]
+            assert len(finished) == 1, f"{c} finished {len(finished)} times"
+        record(name, True, f"{len(old)} worker pod(s) force-killed during a {len(backlog)}-case backlog; the dead "
+               f"worker left {len(orphans)} reserved job(s) ({', '.join(orphan_cases)}); replacement {new[0]} "
+               f"reclaimed them after the lease, each finished exactly once, and the whole backlog finished "
+               f"{took:.0f} s after the kill")
     except Exception as exc:  # noqa: BLE001
         record(name, False, str(exc)[:300])
 
