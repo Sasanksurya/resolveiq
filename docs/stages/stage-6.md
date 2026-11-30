@@ -8,7 +8,7 @@ Sources: `docs/PROJECT_PLAN.md` ("Reliability", "Failure tests that prove it", "
 
 | Topic | Decision | Why |
 |---|---|---|
-| Messaging channels | **Email (Gmail SMTP) + Telegram** now. WhatsApp moves to a stretch item. | You asked for Telegram. It's free, with no Meta business verification or templates. The plan's WhatsApp test number can be added later as another sender. |
+| Messaging channels | **Email (Gmail SMTP) only** (decided 30 Nov). **Telegram is optional and disabled**: the sender exists, but with no `TELEGRAM_BOT_TOKEN` the channel only logs. WhatsApp is a stretch item. | Email already works end to end in test mode; Telegram adds setup without changing what the gate proves. |
 | Default sender | **Console** (logs only). `NOTIFY_MODE=test` sends only to `ALLOWED_EMAILS` / `TELEGRAM_ALLOWED_CHAT_IDS`; `live` has no allowlist. | Nothing leaves the machine without your credentials and an explicit mode. |
 | Queue | **Redis lists + sorted sets** (`redis-py`), no Celery/RQ. Lease + reclaim for crashed workers, retries with exponential backoff, a dead-letter list after `QUEUE_MAX_ATTEMPTS`. | It's small enough to read in one sitting, and every failure path is visible and tested. |
 | Exactly-once | **Idempotency key on enqueue** (the same key returns the same job) **+ a done marker per job** (a redelivered job that already finished is acknowledged and skipped). The API-level `Idempotency-Key` from Stage 4 stays. | A retry from the bank, a crash after the work but before the ack, and a reclaimed lease all end with one case processed once. |
@@ -26,10 +26,10 @@ Sources: `docs/PROJECT_PLAN.md` ("Reliability", "Failure tests that prove it", "
 `riq_pipeline/jobqueue.py` (`JobQueue`, `Worker`) and a `redis` service in `docker-compose.yml` (127.0.0.1:6379).
 **Done when:** tests show enqueue idempotency, lease expiry + reclaim, retry with backoff, dead-lettering after the last attempt, requeue from the dead list, and a done job never running twice.
 
-### Session 3 — Run the pipeline from the queue
+### Session 3 — Run the pipeline from the queue *(done 30 Nov)*
 The gateway's `POST /v1/complaints` enqueues `{case_id}` instead of using a background task. A `pipeline-worker` process (compose service) reserves jobs and runs the graph with the Postgres checkpointer, renewing its lease while it works. **Failure test 4:** kill the worker mid-case (`docker compose kill`), start it again, and the case resumes from its checkpoint and finishes once.
 
-### Session 4 — Notification service + outbox
+### Session 4 — Notification service + outbox *(done 30 Nov: outbox, customer email on approval, dead-letter alert emails; status messages not yet)*
 `services/notification-service` *(senders built overnight: console, Gmail SMTP, Telegram, allowlist)*. To add: an `outbox` table written in the same transaction as the analyst's approval, and a sender loop that marks each row sent or failed, retries with backoff, then dead-letters. Status messages for Registered / In progress / Resolved. Telegram and SMS-style messages carry a short text and the case id, never account numbers.
 **Done when:** approving a case writes one outbox row; a crash between saving and sending neither loses nor doubles the message.
 
@@ -46,12 +46,28 @@ A React page where the test customer sees their cases, status messages and a sim
 3. **Prompt injection:** no amounts change, and the case goes to a human (the Stage 4 check, rerun through the queue).
 4. **Kill the worker mid-case:** the case resumes and finishes once.
 5. **Bank webhook down:** retries are logged, then the item is on the failed list.
-6. **Delivery:** the approved test UPI reply arrives in your Gmail and your Telegram chat (`NOTIFY_MODE=test`, allowlisted).
+6. **Delivery:** the approved test UPI reply arrives in your Gmail (`NOTIFY_MODE=test`, allowlisted). Telegram is optional/disabled.
 
 **Gate:** all six print PASS, the result is recorded in this file, and the stage boxes are ticked in `docs/PROJECT_PLAN.md`.
 
+## Gate result (30 Nov 2026)
+
+Run with `scripts/stage6_gate.sh` (full table and evidence: [stage-6-gate.md](stage-6-gate.md)). The checks you asked for on 30 Nov, plus "kill the worker":
+
+| Check | Result |
+|---|---|
+| Groq down → Ollama fallback (all models down → needs_human) | PASS |
+| Bank API down → retries + circuit breaker | PASS |
+| Failing job → dead-letter + alert email | PASS |
+| Same complaint twice → processed once | PASS |
+| Real approval → customer email (Gmail, allowlisted) | PASS |
+| Worker killed mid-case → resumes once | PASS |
+| RIQ-10002 unchanged | PASS |
+
+Not yet covered: prompt injection rerun through the queue (check 3 of the original list), the bank webhook (Session 5) and the "My complaints" page (Session 6). The LLM answers are mocked in the gate (no Groq calls).
+
 ## Before you start Session 3
 
-- [ ] Fill in `.env`: `REDIS_URL`; for delivery `SMTP_USER`, `SMTP_APP_PASSWORD` (a Gmail App Password), `TELEGRAM_BOT_TOKEN` (from @BotFather), `TELEGRAM_ALLOWED_CHAT_IDS` (your chat id), `ALLOWED_EMAILS`.
-- [ ] `docker compose up -d redis`.
-- [ ] Stage 5 merged, or this branch rebased on it.
+- [x] Fill in `.env`: `REDIS_URL`; for delivery `SMTP_USER`, `SMTP_APP_PASSWORD` (a Gmail App Password), `ALLOWED_EMAILS`. (Telegram: optional, skipped.)
+- [x] `docker compose up -d redis`.
+- [x] Stage 5 merged into this branch.

@@ -399,8 +399,8 @@ Build in 10 stages, with no calendar weeks. The moment a stage passes its gate c
 **Stage 6 — Reliability and notifications**
 
 - [ ] Idempotency keys, low-confidence hand-off, prompt-injection tests
-- [ ] Redis queue and worker, outbox, retries, LangGraph checkpoints
-- [ ] Notification service: Gmail SMTP, WhatsApp test number, simulated SMS, allowlist; customer "My complaints" page
+- [x] Redis queue and worker, outbox, retries, LangGraph checkpoints
+- [ ] Notification service: Gmail SMTP, WhatsApp test number, simulated SMS, allowlist; customer "My complaints" page *(Gmail SMTP + allowlist + dead-letter alerts done; Telegram optional/disabled; WhatsApp, SMS and the page not yet)*
 
 *Gate:* all five failure tests pass, and the reply reaches your Gmail and WhatsApp.
 
