@@ -16,9 +16,9 @@ from riq_pipeline.dedup import CaseRef
 
 STATUS_ACTIONS = {"awaiting_approval", "needs_human", "approved", "edited_and_approved", "escalated"}
 JSON_COLUMNS = {"classification", "dedup", "verified", "retrieval", "draft", "needs_human_reasons",
-                "txn_refs", "redaction_counts"}
+                "txn_refs", "redaction_counts", "dedup_facts"}
 PLAIN_COLUMNS = {"status", "rbi_category", "urgency", "final_reply", "decided_by", "decided_at"}
-NOT_AUDITED = {"embedding"}  # vectors are noise in an audit trail
+NOT_AUDITED = {"embedding", "dedup_facts"}  # vectors and hashes are noise in an audit trail
 # Verify's facts give the list its "age vs RBI deadline" columns (computed by code in Verify).
 VERIFY_COLUMNS = ("verified->>'mistake_type' AS mistake_type, (verified->>'deadline')::date AS rbi_deadline, "
                   "(verified->>'delay_days')::int AS delay_days")
@@ -57,8 +57,12 @@ class CaseRepo:
                                 "WHERE client = %s AND key = %s", (client, key)).fetchone()
 
     def create_case(self, client: str, key: str, body_sha256: str, customer_id: int, txn_ref: str | None,
-                    redacted_text: str, redaction_counts: dict) -> tuple[str, bool]:
-        """Create a case and its idempotency key in one transaction. Returns (case_id, created)."""
+                    redacted_text: str, redaction_counts: dict,
+                    dedup_facts: dict | None = None) -> tuple[str, bool]:
+        """Create a case and its idempotency key in one transaction. Returns (case_id, created).
+
+        dedup_facts is stored here, at intake, so a re-filing that arrives seconds later
+        already sees this case's facts (storing them in the pipeline's dedup step raced)."""
         with self.pool.connection() as conn:
             try:
                 with conn.transaction():
@@ -66,9 +70,10 @@ class CaseRepo:
                     case_id = f"RIQ-{n}"
                     conn.execute(
                         "INSERT INTO riq.cases (case_id, customer_id, txn_ref, source_client, status, "
-                        "redacted_text, redaction_counts, txn_refs) VALUES (%s,%s,%s,%s,'received',%s,%s,%s)",
+                        "redacted_text, redaction_counts, txn_refs, dedup_facts) "
+                        "VALUES (%s,%s,%s,%s,'received',%s,%s,%s,%s)",
                         (case_id, customer_id, txn_ref, client, redacted_text, Jsonb(redaction_counts),
-                         Jsonb([txn_ref] if txn_ref else [])))
+                         Jsonb([txn_ref] if txn_ref else []), None if dedup_facts is None else Jsonb(dedup_facts)))
                     conn.execute("INSERT INTO riq.idempotency_keys (client, key, body_sha256, case_id) "
                                  "VALUES (%s,%s,%s,%s)", (client, key, body_sha256, case_id))
                     self._audit(conn, case_id, f"bank:{client}", "received", None,
@@ -148,10 +153,11 @@ class CaseRepo:
 
     def earlier_cases(self, customer_id: int, exclude_case_id: str) -> list[CaseRef]:
         with self.pool.connection() as conn:
-            rows = conn.execute("SELECT case_id, customer_id, txn_refs, created_at, embedding FROM riq.cases "
+            rows = conn.execute("SELECT case_id, customer_id, txn_refs, created_at, embedding, dedup_facts FROM riq.cases "
                                 "WHERE customer_id = %s AND case_id <> %s ORDER BY created_at DESC LIMIT 200",
                                 (customer_id, exclude_case_id)).fetchall()
         return [CaseRef(case_id=r["case_id"], customer_id=r["customer_id"], txn_refs=r["txn_refs"] or [],
                         created_at=r["created_at"],
-                        embedding=None if r["embedding"] is None else list(r["embedding"].to_list()))
+                        embedding=None if r["embedding"] is None else list(r["embedding"].to_list()),
+                        facts=r["dedup_facts"])
                 for r in rows]

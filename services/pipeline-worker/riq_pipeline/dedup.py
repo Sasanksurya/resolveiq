@@ -1,10 +1,11 @@
 """De-duplication: is this complaint one we already have?
 
   * exact duplicate: same customer and a transaction ref in common.
-  * possible duplicate: same customer, filed within DEDUP_WINDOW_DAYS, and
-    embedding cosine similarity >= DEDUP_SIM_THRESHOLD. Marked provisional:
-    the threshold is a placeholder until it is tuned on 200 hand-labelled pairs
-    (an open Stage 3 item). The analyst decides.
+  * possible duplicate (hybrid): same customer, filed within DEDUP_WINDOW_DAYS, and
+    EITHER embedding cosine >= DEDUP_SIM_THRESHOLD (0.81, tuned on 200
+    hand-labelled pairs) OR the regex facts match: same amount + identifier, and
+    same date unless one complaint gives none (riq_pipeline.dedup_facts).
+    Results: eval/dedup/tune_report.md. The analyst decides.
 
 Pure functions over the cases passed in; Session 4 reads earlier cases from Postgres.
 """
@@ -20,9 +21,10 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from riq_pipeline.config import load_env
+from riq_pipeline.dedup_facts import DedupFacts, facts_match
 
 DEFAULT_WINDOW_DAYS = 7
-DEFAULT_SIM_THRESHOLD = 0.85  # provisional
+DEFAULT_SIM_THRESHOLD = 0.81  # tuned: eval/dedup/tune_report.md
 
 
 class CaseRef(BaseModel):
@@ -33,12 +35,14 @@ class CaseRef(BaseModel):
     txn_refs: list[str] = Field(default_factory=list)
     created_at: datetime
     embedding: list[float] | None = None
+    facts: DedupFacts | None = None
 
 
 class DuplicateMatch(BaseModel):
     case_id: str
     kind: Literal["exact", "possible"]
     similarity: float | None = None
+    reason: Literal["similarity", "facts", "both"] | None = None
     shared_txn_refs: list[str] = Field(default_factory=list)
 
 
@@ -92,13 +96,18 @@ def _exact_matches(new: CaseRef, earlier: list[CaseRef]) -> list[DuplicateMatch]
 
 def _possible_matches(new: CaseRef, earlier: list[CaseRef], window: timedelta,
                       threshold: float) -> list[DuplicateMatch]:
-    if new.embedding is None:
-        return []
     found = []
     for case in earlier:
-        if case.embedding is None or abs(new.created_at - case.created_at) > window:
+        if abs(new.created_at - case.created_at) > window:
             continue
-        score = cosine(new.embedding, case.embedding)
-        if score >= threshold:
-            found.append(DuplicateMatch(case_id=case.case_id, kind="possible", similarity=round(score, 4)))
-    return sorted(found, key=lambda m: m.similarity or 0, reverse=True)
+        score = (cosine(new.embedding, case.embedding)
+                 if new.embedding is not None and case.embedding is not None else None)
+        similar = score is not None and score >= threshold
+        same_facts = facts_match(new.facts, case.facts)
+        if similar or same_facts:
+            reason = "both" if similar and same_facts else "similarity" if similar else "facts"
+            found.append(DuplicateMatch(case_id=case.case_id, kind="possible", reason=reason,
+                                        similarity=None if score is None else round(score, 4)))
+    # facts + similarity first, then facts, then by similarity
+    rank = {"both": 2, "facts": 1, "similarity": 0}
+    return sorted(found, key=lambda m: (rank[m.reason or "similarity"], m.similarity or 0), reverse=True)

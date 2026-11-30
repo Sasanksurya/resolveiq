@@ -88,7 +88,9 @@ services:
       GROQ_TIMEOUT_S: ${GROQ_TIMEOUT_S:-10}
       CLASSIFIER_CONFIDENCE_THRESHOLD: ${CLASSIFIER_CONFIDENCE_THRESHOLD:-0.75}
       DEDUP_WINDOW_DAYS: ${DEDUP_WINDOW_DAYS:-7}
-      DEDUP_SIM_THRESHOLD: ${DEDUP_SIM_THRESHOLD:-0.85}
+      DEDUP_SIM_THRESHOLD: ${DEDUP_SIM_THRESHOLD:-0.81}
+      # Hybrid de-dup hashes identifiers with this key (must match what earlier cases were stored with).
+      DEDUP_HASH_KEY: ${DEDUP_HASH_KEY:-}
       RETRIEVE_TOP_K: ${RETRIEVE_TOP_K:-3}
       REFUND_CREDIT_DAYS: ${REFUND_CREDIT_DAYS:-1}
       # Empty = today in IST. Set 2026-11-28 to match the mock bank's answer key.

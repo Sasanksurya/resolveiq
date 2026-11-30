@@ -89,7 +89,7 @@ class MemoryCases:
         from riq_pipeline.dedup import CaseRef
 
         return [CaseRef(case_id=cid, customer_id=c["customer_id"], txn_refs=c.get("txn_refs", []),
-                        created_at=c["created_at"], embedding=c.get("embedding"))
+                        created_at=c["created_at"], embedding=c.get("embedding"), facts=c.get("dedup_facts"))
                 for cid, c in self.cases.items() if cid != exclude and c["customer_id"] == customer_id]
 
 
@@ -154,6 +154,7 @@ class Runner:
             self.memory.record(case_id, keep)
 
     def run(self, case: GoldenCase) -> Outcome:
+        from riq_pipeline.dedup_facts import extract_facts
         from riq_pipeline.graph import thread
         from riq_pipeline.redact import redact
 
@@ -166,7 +167,8 @@ class Runner:
         self.memory.record(case.id, {"customer_id": case.customer_id, "created_at": case.filed_at,
                                      "txn_refs": [case.txn_ref] if case.txn_ref else []})
         state = {"case_id": case.id, "customer_id": case.customer_id, "txn_ref": case.txn_ref,
-                 "text": out.redacted, "created_at": case.filed_at.isoformat(), "needs_human_reasons": []}
+                 "text": out.redacted, "created_at": case.filed_at.isoformat(), "needs_human_reasons": [],
+                 "dedup_facts": extract_facts(case.text).model_dump()}  # raw text, like the gateway
         try:
             self.graph.invoke(state, thread(case.id))
             out.state = dict(self.graph.get_state(thread(case.id)).values)

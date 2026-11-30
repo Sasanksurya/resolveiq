@@ -33,10 +33,12 @@ class Pipeline:
         self.graph = build_graph(deps, checkpointer)
 
     def start(self, case_id: str, customer_id: int, txn_ref: str | None, redacted_text: str,
-              created_at: str) -> None:
+              created_at: str, dedup_facts: dict | None = None) -> None:
         """Run until the graph pauses for a human. Never raises: a crash lands in needs_human."""
         state = {"case_id": case_id, "customer_id": customer_id, "txn_ref": txn_ref, "text": redacted_text,
                  "created_at": created_at, "needs_human_reasons": []}
+        if dedup_facts:
+            state["dedup_facts"] = dedup_facts
         try:
             self.graph.invoke(state, thread(case_id))
         except Exception as exc:  # noqa: BLE001 - any failure must reach a human, not vanish

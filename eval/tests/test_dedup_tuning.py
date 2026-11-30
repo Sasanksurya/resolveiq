@@ -96,3 +96,27 @@ def test_report_leaves_out_unsure_and_counts_agreement() -> None:
     assert data["agreement"] == [2, 3]
     assert data["chosen"]["threshold"] == 0.50 and data["precision"] == 1.0
     assert "Chosen threshold: 0.50" in md
+
+
+def test_hybrid_scores_flag_fact_matches_at_any_threshold() -> None:
+    hyb = tune.hybrid_scores({"P001": 0.30, "P002": 0.90}, {"P001": True})
+    assert hyb == {"P001": tune.FACTS_SCORE, "P002": 0.90}
+    assert tune.confusion([(hyb["P001"], True)], 0.99).tp == 1
+
+
+def test_split_is_fixed_balanced_and_stratified() -> None:
+    ps = [_pair(i) for i in range(1, 11)] + [
+        Pair(id=f"P1{i:02d}", source="synthetic", kind="same_customer_other_type", a="x", b="y",
+             generator_label=False) for i in range(10)]
+    a, b = tune.split_halves(ps)
+    assert len(a) == len(b) == 10 and not {p.id for p in a} & {p.id for p in b}
+    assert Counter(p.kind for p in a) == Counter(p.kind for p in b)
+    assert [p.id for p in a] == [p.id for p in tune.split_halves(list(reversed(ps)))[0]]   # order-independent
+
+
+def test_report_includes_hybrid_and_held_out_sections() -> None:
+    ps = [_pair(i) for i in range(1, 9)]
+    labels = {p.id: "dup" for p in ps}
+    md, data = tune.report(ps, labels, {p.id: 0.2 for p in ps}, {p.id: True for p in ps})
+    assert data["hybrid"]["recall"] == 1.0 and data["hybrid"]["cosine_at_pipeline"]["tp"] == 0
+    assert len(data["held_out"]["hybrid"]) == 2 and "Held-out" in md

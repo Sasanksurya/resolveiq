@@ -29,6 +29,7 @@ from riq_pipeline import signals
 from riq_pipeline.bank_client import BankUnavailable
 from riq_pipeline.classify import Classification, classify
 from riq_pipeline.dedup import CaseRef, find_duplicates
+from riq_pipeline.dedup_facts import DedupFacts, extract_facts
 from riq_pipeline.draft import draft_reply
 from riq_pipeline.llm import StructuredLLM
 from riq_pipeline.ml_client import MLClient, MLServiceError
@@ -49,6 +50,7 @@ class CaseState(TypedDict, total=False):
     customer_id: int
     txn_ref: str | None
     text: str                      # redacted complaint text
+    dedup_facts: dict              # DedupFacts from the RAW text at intake (ids hashed)
     created_at: str                # ISO timestamp
     status: Status
     classification: dict
@@ -99,10 +101,12 @@ def build_graph(deps: PipelineDeps, checkpointer=None):
         except MLServiceError:
             embedding = None  # exact-duplicate check still runs
         new = CaseRef(case_id=state["case_id"], customer_id=state["customer_id"], txn_refs=refs,
-                      created_at=datetime.fromisoformat(state["created_at"]), embedding=embedding)
+                      created_at=datetime.fromisoformat(state["created_at"]), embedding=embedding,
+                      facts=_facts(state))
         result = find_duplicates(new, deps.earlier_cases(state["customer_id"], state["case_id"]))
         deps.record(state["case_id"], "deduplicated", {"dedup": result.model_dump(mode="json"),
-                                                       "embedding": embedding})
+                                                       "embedding": embedding,
+                                                       "dedup_facts": new.facts.model_dump() if new.facts else None})
         update: CaseState = {"dedup": result.model_dump(mode="json")}
         if result.status == "exact_duplicate":
             update["needs_human_reasons"] = _reasons(state, f"exact duplicate of {result.duplicate_of}")
@@ -194,3 +198,10 @@ def thread(case_id: str) -> dict:
 
 def iter_nodes(graph) -> Iterator[str]:
     yield from graph.get_graph().nodes
+
+
+def _facts(state: CaseState) -> DedupFacts:
+    """Facts from intake (raw text, ids hashed); else from the redacted text (masked ids are lost)."""
+    if state.get("dedup_facts"):
+        return DedupFacts.model_validate(state["dedup_facts"])
+    return extract_facts(state["text"])

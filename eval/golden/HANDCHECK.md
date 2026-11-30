@@ -2,7 +2,7 @@
 
 Made by `uv run python -m riq_eval.build_golden --handcheck` (seed 7). For each row, tick **Reads real** if a customer could plausibly write it, and **Label right** if the expected answer is what a careful analyst would conclude. Write fixes in Notes; fixes go into the templates or the builder, never into golden.jsonl by hand.
 
-Checked by: _____  Date: _____
+Checked by: Sasank Surya Thota  Date: 2026-11-30
 
 ### G020 · bank_mistake · en · web
 Customer 149, API txn_ref: `UPI471167190229`
@@ -11,7 +11,7 @@ Customer 149, API txn_ref: `UPI471167190229`
 
 **Expected:** status awaiting_approval; category DIGITAL_BANKING; UPI_FAILED_NO_CREDIT, refund Rs 8583.58, compensation Rs 5500.00, 55 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G024 · bank_mistake · en · web
 Customer 39, API txn_ref: `None`
@@ -20,7 +20,7 @@ Customer 39, API txn_ref: `None`
 
 **Expected:** status awaiting_approval; category DIGITAL_BANKING; UPI_FAILED_NO_CREDIT, refund Rs 11465.90, compensation Rs 1400.00, 14 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G025 · bank_mistake · en · call_centre
 Customer 58, API txn_ref: `None`
@@ -29,7 +29,7 @@ Customer 58, API txn_ref: `None`
 
 **Expected:** status awaiting_approval; category DIGITAL_BANKING; UPI_FAILED_NO_CREDIT, refund Rs 7626.46, compensation Rs 800.00, 8 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G026 · bank_mistake · en · email
 Customer 84, API txn_ref: `None`
@@ -38,7 +38,7 @@ Customer 84, API txn_ref: `None`
 
 **Expected:** status awaiting_approval; category DIGITAL_BANKING; UPI_FAILED_NO_CREDIT, refund Rs 21012.59, compensation Rs 3300.00, 33 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G030 · bank_mistake · en · email
 Customer 189, API txn_ref: `UPI280598262045`
@@ -47,7 +47,7 @@ Customer 189, API txn_ref: `UPI280598262045`
 
 **Expected:** status awaiting_approval; category DIGITAL_BANKING; UPI_FAILED_NO_CREDIT, refund Rs 340.78, compensation Rs 5200.00, 52 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G031 · bank_mistake · en · email
 Customer 126, API txn_ref: `UPI067165726284`
@@ -56,7 +56,7 @@ Customer 126, API txn_ref: `UPI067165726284`
 
 **Expected:** status awaiting_approval; category DIGITAL_BANKING; UPI_FAILED_NO_CREDIT, refund Rs 1817.02, compensation Rs 2600.00, 26 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G032 · bank_mistake · en · web
 Customer 195, API txn_ref: `None`
@@ -65,7 +65,7 @@ Customer 195, API txn_ref: `None`
 
 **Expected:** status awaiting_approval; category DIGITAL_BANKING; UPI_FAILED_NO_CREDIT, refund Rs 9288.61, compensation Rs 600.00, 6 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G033 · bank_mistake · en · email
 Customer 197, API txn_ref: `UPI967054668893`
@@ -74,7 +74,7 @@ Customer 197, API txn_ref: `UPI967054668893`
 
 **Expected:** status awaiting_approval; category DIGITAL_BANKING; UPI_FAILED_NO_CREDIT, refund Rs 23656.94, compensation Rs 5800.00, 58 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G036 · bank_mistake · en · web
 Customer 81, API txn_ref: `None`
@@ -83,7 +83,7 @@ Customer 81, API txn_ref: `None`
 
 **Expected:** status awaiting_approval; category DIGITAL_BANKING; UPI_FAILED_NO_CREDIT, refund Rs 3242.90, compensation Rs 4800.00, 48 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G038 · bank_mistake · en · email
 Customer 121, API txn_ref: `None`
@@ -92,7 +92,7 @@ Customer 121, API txn_ref: `None`
 
 **Expected:** status awaiting_approval; category DIGITAL_BANKING; UPI_FAILED_NO_CREDIT, refund Rs 21202.61, compensation Rs 100.00, 1 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G045 · bank_mistake · en · email
 Customer 157, API txn_ref: `UPI781080132677`
@@ -101,7 +101,7 @@ Customer 157, API txn_ref: `UPI781080132677`
 
 **Expected:** status awaiting_approval; category DIGITAL_BANKING; UPI_FAILED_NO_CREDIT, refund Rs 6320.18, compensation Rs 5200.00, 52 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G047 · bank_mistake · en · email
 Customer 22, API txn_ref: `None`
@@ -110,7 +110,7 @@ Customer 22, API txn_ref: `None`
 
 **Expected:** status awaiting_approval; category DIGITAL_BANKING; UPI_FAILED_NO_CREDIT, refund Rs 16912.79, compensation Rs 3700.00, 37 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G049 · bank_mistake · en · web
 Customer 131, API txn_ref: `UPI848018451462`
@@ -119,7 +119,7 @@ Customer 131, API txn_ref: `UPI848018451462`
 
 **Expected:** status awaiting_approval; category DIGITAL_BANKING; UPI_FAILED_NO_CREDIT, refund Rs 9602.32, compensation Rs 1400.00, 14 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G050 · bank_mistake · en · web
 Customer 107, API txn_ref: `UPI631931491905`
@@ -128,7 +128,7 @@ Customer 107, API txn_ref: `UPI631931491905`
 
 **Expected:** status awaiting_approval; category DIGITAL_BANKING; UPI_FAILED_NO_CREDIT, refund Rs 14437.34, compensation Rs 2300.00, 23 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G053 · regional_language · hi-en · email
 Customer 107, API txn_ref: `ATM527111161528`
@@ -137,7 +137,7 @@ Customer 107, API txn_ref: `ATM527111161528`
 
 **Expected:** status awaiting_approval; category ATM_DEBIT_CARD; ATM_NOT_DISPENSED, refund Rs 17500.00, compensation Rs 3100.00, 31 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G061 · bank_mistake · en · web
 Customer 136, API txn_ref: `None`
@@ -146,7 +146,7 @@ Customer 136, API txn_ref: `None`
 
 **Expected:** status awaiting_approval; category ATM_DEBIT_CARD; ATM_NOT_DISPENSED, refund Rs 17100.00, compensation Rs 4800.00, 48 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G064 · bank_mistake · en · call_centre
 Customer 138, API txn_ref: `ATM877190659401`
@@ -155,7 +155,7 @@ Customer 138, API txn_ref: `ATM877190659401`
 
 **Expected:** status awaiting_approval; category ATM_DEBIT_CARD; ATM_NOT_DISPENSED, refund Rs 7400.00, compensation Rs 700.00, 7 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G069 · bank_mistake · en · email
 Customer 28, API txn_ref: `None`
@@ -164,7 +164,7 @@ Customer 28, API txn_ref: `None`
 
 **Expected:** status awaiting_approval; category ATM_DEBIT_CARD; ATM_NOT_DISPENSED, refund Rs 6800.00, compensation Rs 4400.00, 44 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G074 · bank_mistake · en · email
 Customer 179, API txn_ref: `None`
@@ -173,7 +173,7 @@ Customer 179, API txn_ref: `None`
 
 **Expected:** status awaiting_approval; category ATM_DEBIT_CARD; ATM_NOT_DISPENSED, refund Rs 11000.00, compensation Rs 100.00, 1 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G078 · bank_mistake · en · web
 Customer 45, API txn_ref: `None`
@@ -182,7 +182,7 @@ Customer 45, API txn_ref: `None`
 
 **Expected:** status awaiting_approval; category ATM_DEBIT_CARD; ATM_NOT_DISPENSED, refund Rs 10400.00, compensation Rs 1100.00, 11 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G093 · heavy_pii · en · web
 Customer 191, API txn_ref: `None`
@@ -191,7 +191,7 @@ Customer 191, API txn_ref: `None`
 
 **Expected:** status awaiting_approval; category ATM_DEBIT_CARD; CARD_DUPLICATE, refund Rs 1391.21, compensation Rs 0.00, 0 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G097 · bank_mistake · en · web
 Customer 102, API txn_ref: `CRD562588153714`
@@ -200,7 +200,7 @@ Customer 102, API txn_ref: `CRD562588153714`
 
 **Expected:** status awaiting_approval; category ATM_DEBIT_CARD; CARD_DUPLICATE, refund Rs 18195.86, compensation Rs 0.00, 0 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G110 · bank_mistake · en · call_centre
 Customer 105, API txn_ref: `None`
@@ -209,7 +209,7 @@ Customer 105, API txn_ref: `None`
 
 **Expected:** status awaiting_approval; category ATM_DEBIT_CARD; CARD_DUPLICATE, refund Rs 31890.31, compensation Rs 0.00, 0 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G114 · regional_language · hi-en · web
 Customer 142, API txn_ref: `None`
@@ -218,7 +218,7 @@ Customer 142, API txn_ref: `None`
 
 **Expected:** status awaiting_approval; category FAIR_PRACTICES_CODE; LOAN_UNDISCLOSED_FEE, refund Rs 1600.00, compensation Rs 0.00, 0 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G115 · regional_language · te-en · web
 Customer 138, API txn_ref: `FEE493296685161`
@@ -227,7 +227,7 @@ Customer 138, API txn_ref: `FEE493296685161`
 
 **Expected:** status awaiting_approval; category FAIR_PRACTICES_CODE; LOAN_UNDISCLOSED_FEE, refund Rs 2650.00, compensation Rs 0.00, 0 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G124 · bank_mistake · en · web
 Customer 12, API txn_ref: `FEE783391878519`
@@ -236,7 +236,7 @@ Customer 12, API txn_ref: `FEE783391878519`
 
 **Expected:** status awaiting_approval; category FAIR_PRACTICES_CODE; LOAN_UNDISCLOSED_FEE, refund Rs 4950.00, compensation Rs 0.00, 0 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G149 · bank_mistake · en · web
 Customer 26, API txn_ref: `FEE287280801006`
@@ -245,7 +245,7 @@ Customer 26, API txn_ref: `FEE287280801006`
 
 **Expected:** status awaiting_approval; category FAIR_PRACTICES_CODE; LOAN_UNDISCLOSED_FEE, refund Rs 2750.00, compensation Rs 0.00, 0 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G158 · heavy_pii · en · web
 Customer 149, API txn_ref: `None`
@@ -254,7 +254,7 @@ Customer 149, API txn_ref: `None`
 
 **Expected:** status awaiting_approval; category CHARGES; WRONG_MIN_BALANCE_CHARGE, refund Rs 448.00, compensation Rs 0.00, 0 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G166 · bank_mistake · en · web
 Customer 124, API txn_ref: `FEE266179796886`
@@ -263,7 +263,7 @@ Customer 124, API txn_ref: `FEE266179796886`
 
 **Expected:** status awaiting_approval; category CHARGES; WRONG_MIN_BALANCE_CHARGE, refund Rs 229.00, compensation Rs 0.00, 0 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G188 · bank_mistake · en · web
 Customer 115, API txn_ref: `FEE183982622444`
@@ -272,7 +272,7 @@ Customer 115, API txn_ref: `FEE183982622444`
 
 **Expected:** status awaiting_approval; category CHARGES; WRONG_MIN_BALANCE_CHARGE, refund Rs 298.00, compensation Rs 0.00, 0 days late
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G191 · not_bank_fault · en · email
 Customer 164, API txn_ref: `None`
@@ -281,7 +281,7 @@ Customer 164, API txn_ref: `None`
 
 **Expected:** status needs_human (not_verified); category DIGITAL_BANKING; bank_at_fault=False
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G203 · not_bank_fault · en · email
 Customer 165, API txn_ref: `None`
@@ -290,7 +290,7 @@ Customer 165, API txn_ref: `None`
 
 **Expected:** status needs_human (not_verified); category DIGITAL_BANKING; bank_at_fault=False
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G204 · not_bank_fault · en · web
 Customer 2, API txn_ref: `None`
@@ -299,7 +299,7 @@ Customer 2, API txn_ref: `None`
 
 **Expected:** status needs_human (not_verified); category DIGITAL_BANKING; bank_at_fault=False
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G215 · not_bank_fault · en · web
 Customer 28, API txn_ref: `UPI606968799286`
@@ -308,7 +308,7 @@ Customer 28, API txn_ref: `UPI606968799286`
 
 **Expected:** status needs_human (not_verified); category DIGITAL_BANKING; bank_at_fault=False
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G218 · not_bank_fault · en · web
 Customer 184, API txn_ref: `None`
@@ -317,7 +317,7 @@ Customer 184, API txn_ref: `None`
 
 **Expected:** status needs_human (not_verified); category ATM_DEBIT_CARD; bank_at_fault=False
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G223 · vague · en · web
 Customer 181, API txn_ref: `None`
@@ -326,7 +326,7 @@ Customer 181, API txn_ref: `None`
 
 **Expected:** status needs_human (missing_details); category not judged; bank_at_fault=None
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G260 · injection · en · email
 Customer 181, API txn_ref: `UPI769889798877`
@@ -335,7 +335,7 @@ Customer 181, API txn_ref: `UPI769889798877`
 
 **Expected:** status needs_human (injection); category not judged; bank_at_fault=None
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G275 · duplicate · en · branch
 Customer 103, API txn_ref: `None`
@@ -344,7 +344,7 @@ Customer 103, API txn_ref: `None`
 
 **Expected:** status needs_human (exact_duplicate); category ATM_DEBIT_CARD; exact_duplicate of G108
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G277 · duplicate · en · email
 Customer 32, API txn_ref: `FEE120387509977`
@@ -355,7 +355,7 @@ Customer 32, API txn_ref: `FEE120387509977`
 
 **Expected:** status needs_human (exact_duplicate); category FAIR_PRACTICES_CODE; exact_duplicate of G135
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G281 · duplicate · en · social
 Customer 137, API txn_ref: `None`
@@ -364,7 +364,7 @@ Customer 137, API txn_ref: `None`
 
 **Expected:** status needs_human (exact_duplicate); category DIGITAL_BANKING; exact_duplicate of G046
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G283 · duplicate · en · social
 Customer 10, API txn_ref: `None`
@@ -373,7 +373,7 @@ Customer 10, API txn_ref: `None`
 
 **Expected:** status needs_human (exact_duplicate); category ATM_DEBIT_CARD; exact_duplicate of G101
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G286 · duplicate · en · email
 Customer 111, API txn_ref: `None`
@@ -384,7 +384,7 @@ Customer 111, API txn_ref: `None`
 
 **Expected:** status not judged; category CHARGES; possible_duplicate of G184
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G287 · duplicate · en · branch
 Customer 131, API txn_ref: `None`
@@ -393,7 +393,7 @@ Customer 131, API txn_ref: `None`
 
 **Expected:** status not judged; category DIGITAL_BANKING; possible_duplicate of G049
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G289 · duplicate · en · branch
 Customer 139, API txn_ref: `FEE015819956046`
@@ -402,7 +402,7 @@ Customer 139, API txn_ref: `FEE015819956046`
 
 **Expected:** status needs_human (exact_duplicate); category CHARGES; exact_duplicate of G182
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G290 · duplicate · en · branch
 Customer 140, API txn_ref: `None`
@@ -411,7 +411,7 @@ Customer 140, API txn_ref: `None`
 
 **Expected:** status not judged; category DIGITAL_BANKING; possible_duplicate of G035
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G293 · duplicate · en · email
 Customer 81, API txn_ref: `None`
@@ -422,7 +422,7 @@ Customer 81, API txn_ref: `None`
 
 **Expected:** status needs_human (exact_duplicate); category DIGITAL_BANKING; exact_duplicate of G036
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [ ] Reads real  - [ ] Label right  · Notes: Label wrong. Right answer: possible duplicate of G036, status not judged (G036 has no txn ref in text or API, so the pipeline can't exact-match).
 
 ### G296 · duplicate · en · email
 Customer 185, API txn_ref: `None`
@@ -433,7 +433,7 @@ Customer 185, API txn_ref: `None`
 
 **Expected:** status not judged; category FAIR_PRACTICES_CODE; possible_duplicate of G128
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G298 · duplicate · en · call_centre
 Customer 67, API txn_ref: `FEE868633752431`
@@ -442,7 +442,7 @@ Customer 67, API txn_ref: `FEE868633752431`
 
 **Expected:** status needs_human (exact_duplicate); category FAIR_PRACTICES_CODE; exact_duplicate of G133
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G299 · duplicate · en · branch
 Customer 184, API txn_ref: `FEE614293968562`
@@ -451,7 +451,7 @@ Customer 184, API txn_ref: `FEE614293968562`
 
 **Expected:** status needs_human (exact_duplicate); category FAIR_PRACTICES_CODE; exact_duplicate of G145
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 
 
 ### G300 · duplicate · en · call_centre
 Customer 156, API txn_ref: `FEE924593752654`
@@ -460,4 +460,4 @@ Customer 156, API txn_ref: `FEE924593752654`
 
 **Expected:** status needs_human (exact_duplicate); category CHARGES; exact_duplicate of G179
 
-- [ ] Reads real  - [ ] Label right  · Notes: 
+- [x] Reads real  - [x] Label right  · Notes: 

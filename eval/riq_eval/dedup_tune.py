@@ -29,6 +29,8 @@ from riq_eval.dedup_pairs import DEDUP_DIR, Pair, embed_redacted, read_pairs
 TARGET_PRECISION = 0.90
 THRESHOLDS = [round(0.50 + i / 100, 2) for i in range(50)]
 BOOTSTRAP = 2000
+SPLIT_SEED = 2026
+PIPELINE_THRESHOLD = 0.81  # DEDUP_SIM_THRESHOLD in riq_pipeline/dedup.py
 REPORT_MD = DEDUP_DIR / "tune_report.md"
 REPORT_JSON = DEDUP_DIR / "tune_report.json"
 
@@ -98,51 +100,144 @@ def score_pairs(pairs: list[Pair]) -> dict[str, float]:
     return {p.id: round(cosine(vec[p.a], vec[p.b]), 4) for p in pairs}
 
 
+def fact_pairs(pairs: list[Pair]) -> dict[str, bool]:
+    """The hybrid rule's second half, on the RAW texts (the gateway extracts before redaction)."""
+    from riq_pipeline.dedup_facts import extract_facts, facts_match
+
+    return {p.id: facts_match(extract_facts(p.a), extract_facts(p.b)) for p in pairs}
+
+
+FACTS_SCORE = 1.01  # a fact match flags at any threshold: cosine >= t OR facts  <=>  effective score >= t
+
+
+def hybrid_scores(scores: dict[str, float], facts: dict[str, bool]) -> dict[str, float]:
+    return {pid: FACTS_SCORE if facts.get(pid) else s for pid, s in scores.items()}
+
+
+def split_halves(pairs: list[Pair], seed: int = SPLIT_SEED) -> tuple[list[Pair], list[Pair]]:
+    """Fixed 50/50 split, stratified by pair kind so both halves see every kind."""
+    rng = random.Random(seed)
+    a: list[Pair] = []
+    b: list[Pair] = []
+    by_kind: dict[str, list[Pair]] = {}
+    for p in sorted(pairs, key=lambda p: p.id):
+        by_kind.setdefault(p.kind, []).append(p)
+    for kind in sorted(by_kind):
+        group = by_kind[kind]
+        rng.shuffle(group)
+        for p in group:  # alternate across kinds, so odd-sized kinds don't all tip the same half
+            (a if len(a) <= len(b) else b).append(p)
+    return a, b
+
+
 def _fmt(x: float | None) -> str:
     return "-" if x is None else f"{x:.3f}"
 
 
-def report(pairs: list[Pair], labels: dict[str, str], scores: dict[str, float]) -> tuple[str, dict]:
+def _row(name: str, pt: Point | None, ci: tuple[float, float] | None = None) -> str:
+    if pt is None:
+        return f"| {name} | none reaches {TARGET_PRECISION:.2f} | - | - | - |"
+    ci_txt = f" ({_fmt(ci[0])}–{_fmt(ci[1])})" if ci else ""
+    return (f"| {name} | {pt.threshold:.2f} | {_fmt(pt.precision)}{ci_txt} | {_fmt(pt.recall)} | "
+            f"{pt.tp} / {pt.fp} / {pt.fn} / {pt.tn} |")
+
+
+def held_out(used: list[Pair], labels: dict[str, str], scores: dict[str, float]) -> list[dict]:
+    """Choose the threshold on one half, measure on the other (both directions)."""
+    half_a, half_b = split_halves(used)
+    out = []
+    for name, tune_half, test_half in (("A→B", half_a, half_b), ("B→A", half_b, half_a)):
+        tuned = [(scores[p.id], labels[p.id] == "dup") for p in tune_half]
+        tested = [(scores[p.id], labels[p.id] == "dup") for p in test_half]
+        best = choose(sweep(tuned))
+        pt = confusion(tested, best.threshold) if best else None
+        out.append({"direction": name, "tune_n": len(tuned), "test_n": len(tested),
+                    "threshold": best.threshold if best else None, "test": asdict(pt) if pt else None,
+                    "precision": pt.precision if pt else None, "recall": pt.recall if pt else None,
+                    "precision_ci95": bootstrap_precision(tested, best.threshold) if best else None})
+    return out
+
+
+def report(pairs: list[Pair], labels: dict[str, str], scores: dict[str, float],
+           facts: dict[str, bool] | None = None) -> tuple[str, dict]:
+    facts = facts or {}
     used = [p for p in pairs if labels.get(p.id) in ("dup", "not_dup")]
-    scored = [(scores[p.id], labels[p.id] == "dup") for p in used]
-    points = sweep(scored)
-    best = choose(points)
-    ci = bootstrap_precision(scored, best.threshold) if best else None
+    hyb = hybrid_scores(scores, facts)
+    y = {p.id: labels[p.id] == "dup" for p in used}
+    cos_scored = [(scores[p.id], y[p.id]) for p in used]
+    hyb_scored = [(hyb[p.id], y[p.id]) for p in used]
+
+    cos_points, hyb_points = sweep(cos_scored), sweep(hyb_scored)
+    best, hyb_best = choose(cos_points), choose(hyb_points)
+    ci = bootstrap_precision(cos_scored, best.threshold) if best else None
+    pipeline_t = PIPELINE_THRESHOLD
+    cos_at, hyb_at = confusion(cos_scored, pipeline_t), confusion(hyb_scored, pipeline_t)
+    facts_only = confusion([(FACTS_SCORE if facts.get(p.id) else 0.0, y[p.id]) for p in used], 1.0)
+    split_cos, split_hyb = held_out(used, labels, scores), held_out(used, labels, hyb)
     agreed, compared = agreement(pairs, labels)
     counts = Counter(labels.get(p.id, "unlabelled") for p in pairs)
 
-    lines = ["# De-dup threshold tuning", "",
+    lines = ["# De-dup tuning: cosine and hybrid", "",
              f"Pairs: {len(pairs)} · labelled dup {counts['dup']}, not dup {counts['not_dup']}, "
              f"unsure {counts['unsure']} (left out), unlabelled {counts['unlabelled']}.",
-             f"Human vs builder's intended label (synthetic pairs): {agreed}/{compared} agree.", ""]
+             f"Human vs builder's intended label (synthetic pairs): {agreed}/{compared} agree.", "",
+             "**Hybrid rule** (pipeline): flag when cosine ≥ threshold **OR** the regex facts match "
+             "(same amount + identifier, and same date unless one complaint has none).", ""]
     if best:
-        lines += [f"**Chosen threshold: {best.threshold:.2f}**, the lowest with precision ≥ {TARGET_PRECISION:.2f}. "
-                  f"Precision {_fmt(best.precision)} (bootstrap 95% CI {_fmt(ci[0]) if ci else '-'}–"
-                  f"{_fmt(ci[1]) if ci else '-'}), recall {_fmt(best.recall)} "
-                  f"(TP {best.tp}, FP {best.fp}, FN {best.fn}, TN {best.tn}).", ""]
+        lines += [f"**Chosen threshold: {best.threshold:.2f}** (cosine only), the lowest with precision ≥ "
+                  f"{TARGET_PRECISION:.2f}. Precision {_fmt(best.precision)} (bootstrap 95% CI "
+                  f"{_fmt(ci[0]) if ci else '-'}–{_fmt(ci[1]) if ci else '-'}), recall {_fmt(best.recall)}.", ""]
     else:
-        lines += [f"**No threshold reaches precision {TARGET_PRECISION:.2f}.** Keep the provisional value and "
-                  "look at the false positives below.", ""]
-    lines += ["Caveat: chosen and measured on the same pairs, so these numbers are optimistic.", "",
-              "| threshold | precision | recall | TP | FP | FN | TN |", "|---|---|---|---|---|---|---|"]
-    lines += [f"| {p.threshold:.2f} | {_fmt(p.precision)} | {_fmt(p.recall)} | {p.tp} | {p.fp} | {p.fn} | {p.tn} |"
-              for p in points if round(p.threshold * 100) % 5 == 0 or (best and p.threshold == best.threshold)]
-    if best:
-        by_kind: dict[str, Counter] = {}
-        for p in used:
-            dup, flagged = labels[p.id] == "dup", scores[p.id] >= best.threshold
-            outcome = "TP" if dup and flagged else "FP" if flagged else "FN" if dup else "TN"
-            by_kind.setdefault(p.kind, Counter())[outcome] += 1
-        lines += ["", f"At {best.threshold:.2f}, by pair kind:", "", "| kind | TP | FP | FN | TN |", "|---|---|---|---|---|"]
-        lines += [f"| {k} | {c['TP']} | {c['FP']} | {c['FN']} | {c['TN']} |" for k, c in sorted(by_kind.items())]
-        mistakes = sorted((p for p in used if (scores[p.id] >= best.threshold) != (labels[p.id] == "dup")),
-                          key=lambda p: -scores[p.id])
-        lines += ["", "Errors at the chosen threshold (closest calls first):", ""]
-        lines += [f"- {p.id} {p.kind} cosine {scores[p.id]:.3f}, labelled {labels[p.id]}" for p in mistakes[:20]]
+        lines += [f"**No cosine threshold reaches precision {TARGET_PRECISION:.2f}.**", ""]
+    lines += ["## All 200 pairs (chosen and measured on the same pairs: optimistic)", "",
+              "| rule | threshold | precision (95% CI) | recall | TP / FP / FN / TN |", "|---|---|---|---|---|",
+              _row(f"cosine only, pipeline {pipeline_t:.2f}", cos_at,
+                   bootstrap_precision(cos_scored, pipeline_t)),
+              _row("facts only", facts_only, bootstrap_precision(
+                  [(FACTS_SCORE if facts.get(p.id) else 0.0, y[p.id]) for p in used], 1.0)).replace(
+                  "| 1.00 |", "| - |"),
+              _row(f"**hybrid, pipeline {pipeline_t:.2f}**", hyb_at, bootstrap_precision(hyb_scored, pipeline_t)),
+              _row("hybrid, threshold re-chosen", hyb_best,
+                   bootstrap_precision(hyb_scored, hyb_best.threshold) if hyb_best else None), "",
+              f"## Held-out: fixed 50/50 split (seed {SPLIT_SEED}, stratified by kind)", "",
+              "The threshold is chosen on one half (lowest with precision ≥ 0.90) and measured on the other, "
+              "in both directions. These are the honest numbers.", "",
+              "| rule | direction | chosen on tune half | held-out precision (95% CI) | held-out recall | "
+              "TP / FP / FN / TN |", "|---|---|---|---|---|---|"]
+    for rule, rows in (("cosine only", split_cos), ("hybrid", split_hyb)):
+        for r in rows:
+            pt = None if r["test"] is None else Point(**r["test"])
+            row = _row(f"{rule} | {r['direction']}", pt, r["precision_ci95"])
+            lines.append(row)
+    lines += ["", "## Sweep", "", "| threshold | cosine precision | cosine recall | hybrid precision | hybrid recall |",
+              "|---|---|---|---|---|"]
+    lines += [f"| {c.threshold:.2f} | {_fmt(c.precision)} | {_fmt(c.recall)} | {_fmt(h.precision)} | {_fmt(h.recall)} |"
+              for c, h in zip(cos_points, hyb_points)
+              if round(c.threshold * 100) % 5 == 0 or c.threshold == pipeline_t]
+    by_kind: dict[str, Counter] = {}
+    for p in used:
+        flagged = hyb[p.id] >= pipeline_t
+        outcome = "TP" if y[p.id] and flagged else "FP" if flagged else "FN" if y[p.id] else "TN"
+        by_kind.setdefault(p.kind, Counter())[outcome] += 1
+        if facts.get(p.id):
+            by_kind[p.kind]["facts"] += 1
+    lines += ["", f"## Hybrid at {pipeline_t:.2f}, by pair kind", "",
+              "| kind | TP | FP | FN | TN | fact matches |", "|---|---|---|---|---|---|"]
+    lines += [f"| {k} | {c['TP']} | {c['FP']} | {c['FN']} | {c['TN']} | {c['facts']} |"
+              for k, c in sorted(by_kind.items())]
+    mistakes = sorted((p for p in used if (hyb[p.id] >= pipeline_t) != y[p.id]), key=lambda p: -scores[p.id])
+    lines += ["", f"## Hybrid errors at {pipeline_t:.2f} (closest calls first)", ""]
+    lines += [f"- {p.id} {p.kind} cosine {scores[p.id]:.3f}, facts {'match' if facts.get(p.id) else 'no match'}, "
+              f"labelled {labels[p.id]}" for p in mistakes[:25]]
     data = {"target_precision": TARGET_PRECISION, "chosen": asdict(best) if best else None,
             "precision": best.precision if best else None, "recall": best.recall if best else None,
             "precision_ci95": ci, "agreement": [agreed, compared], "label_counts": dict(counts),
-            "scores": scores}
+            "hybrid": {"pipeline_threshold": pipeline_t, "at_pipeline": asdict(hyb_at),
+                       "precision": hyb_at.precision, "recall": hyb_at.recall,
+                       "rechosen": asdict(hyb_best) if hyb_best else None,
+                       "facts_only": asdict(facts_only), "cosine_at_pipeline": asdict(cos_at)},
+            "held_out": {"seed": SPLIT_SEED, "cosine": split_cos, "hybrid": split_hyb},
+            "scores": scores, "facts": facts}
     return "\n".join(lines) + "\n", data
 
 
@@ -152,7 +247,7 @@ def main() -> int:
     if not labels:
         print("No labels yet: run `uv run python -m riq_eval.dedup_label` first.")
         return 1
-    md, data = report(pairs, labels, score_pairs(pairs))
+    md, data = report(pairs, labels, score_pairs(pairs), fact_pairs(pairs))
     REPORT_MD.write_text(md, encoding="utf-8")
     REPORT_JSON.write_text(json.dumps(data, indent=2), encoding="utf-8")
     print(md)

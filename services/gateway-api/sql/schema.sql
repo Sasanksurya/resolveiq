@@ -32,9 +32,11 @@ CREATE TABLE IF NOT EXISTS riq.cases (
     decided_by          TEXT,
     decided_at          TIMESTAMPTZ,
     embedding           vector(384),
+    dedup_facts         JSONB,      -- amounts, dates, HMAC-hashed identifiers (never raw values)
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE riq.cases ADD COLUMN IF NOT EXISTS dedup_facts JSONB;  -- added in Stage 5 (hybrid de-dup)
 CREATE INDEX IF NOT EXISTS cases_status_idx ON riq.cases (status, created_at DESC);
 CREATE INDEX IF NOT EXISTS cases_customer_idx ON riq.cases (customer_id, created_at DESC);
 

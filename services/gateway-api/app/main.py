@@ -20,6 +20,7 @@ from typing import Annotated
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, status
 from riq_pipeline import guardrails
+from riq_pipeline.dedup_facts import extract_facts
 from riq_pipeline.guardrails import DraftFacts
 from riq_pipeline.redact import redact
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -116,13 +117,14 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
         if seen:
             return _replay(repo, seen, digest)
         redacted = redact(body.text)
+        facts = extract_facts(body.text)  # raw text: ids are hashed, never stored as values
         case_id, created = repo.create_case(client, idempotency_key, digest, body.customer_id, body.txn_ref,
-                                            redacted.text, redacted.counts)
+                                            redacted.text, redacted.counts, facts.model_dump())
         if not created:
             return _replay(repo, repo.find_idempotent(client, idempotency_key), digest)
         case = repo.get(case_id)
         background.add_task(pipeline_of(request).start, case_id, body.customer_id, body.txn_ref, redacted.text,
-                            case["created_at"].isoformat())
+                            case["created_at"].isoformat(), facts.model_dump())
         return ComplaintAccepted(case_id=case_id, status="received")
 
     def _replay(repo: CaseRepo, seen: dict, digest: str) -> ComplaintAccepted:
