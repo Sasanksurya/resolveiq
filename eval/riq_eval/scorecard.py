@@ -366,7 +366,24 @@ def render(result: dict) -> str:
 # ---------------------------------------------------------------- main
 
 
-def build_llm(fill: bool, max_live_calls: int | None):
+class MockScoringLLM:
+    """--mock-llm: the offline MockLLM with the CachedLLM stats interface. For pipeline and
+    tracking checks only: its numbers say nothing about a real model and never become a baseline."""
+
+    def __init__(self) -> None:
+        from riq_pipeline.mock_llm import MockLLM
+
+        from riq_eval.llm_cache import CacheStats
+
+        self.inner, self.stats, self.name = MockLLM(), CacheStats(), "mock-llm"
+
+    def ask(self, system, complaint, schema, context=""):
+        return self.inner.ask(system, complaint, schema, context)
+
+
+def build_llm(fill: bool, max_live_calls: int | None, mock: bool = False):
+    if mock:
+        return MockScoringLLM()
     from riq_pipeline.llm import DEFAULT_MODEL, GroqLLM
 
     from riq_eval.llm_cache import CachedLLM
@@ -375,6 +392,12 @@ def build_llm(fill: bool, max_live_calls: int | None):
     live = GroqLLM.from_env(model) if fill else None
     return CachedLLM(model, live=live, mode="fill" if fill else "replay", allowed_schemas=SCORED_SCHEMAS,
                      max_live_calls=max_live_calls)
+
+
+def prompt_versions() -> dict[str, int]:
+    from riq_pipeline.prompts import all_prompts
+
+    return {pid: p.version for pid, p in all_prompts().items()}
 
 
 def run_all(cases: list[GoldenCase], runner: Runner, progress=print) -> tuple[dict[str, Outcome], str | None]:
@@ -412,6 +435,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, help="only the first N golden cases (quick check)")
     parser.add_argument("--llm-subset", action="store_true", help="only the fixed 30-case llm_subset (CI)")
     parser.add_argument("--write-baseline", action="store_true", help="save metrics as eval/baseline.json")
+    parser.add_argument("--mock-llm", action="store_true", help="offline mock LLM, no cache, no Groq (checks only)")
     args = parser.parse_args(argv)
 
     import logging
@@ -422,14 +446,17 @@ def main(argv: list[str] | None = None) -> int:
         cases = [c for c in cases if c.llm_subset]
     if args.limit:
         cases = cases[: args.limit]
-    llm = build_llm(args.fill, args.max_live_calls)
+    llm = build_llm(args.fill, args.max_live_calls, mock=args.mock_llm)
     runner = Runner(llm)
     from datetime import datetime
 
     run_at = datetime.now(UTC).isoformat(timespec="seconds")
-    print(f"scoring {len(cases)} golden cases ({'fill' if args.fill else 'replay'} mode)")
+    mode = "mock" if args.mock_llm else ("fill" if args.fill else "replay")
+    print(f"scoring {len(cases)} golden cases ({mode} mode)")
     outcomes, stopped = run_all(cases, runner)
     result = assemble(cases, outcomes, llm, run_at)
+    result["llm"] = "mock" if args.mock_llm else "cache"
+    result["prompts"] = prompt_versions()
     if stopped:
         result["valid"] = False
         result["stopped"] = stopped
@@ -448,7 +475,7 @@ def main(argv: list[str] | None = None) -> int:
     if stopped:
         print(f"STOPPED: {stopped}. Rerun later; cached answers are kept.")
     if args.write_baseline:
-        if not result["valid"] or args.limit or args.llm_subset:
+        if not result["valid"] or args.limit or args.llm_subset or args.mock_llm:
             print("Not writing a baseline: only a full, valid run (no cache misses) can be the baseline.")
             return 1
         BASELINE_PATH.write_text(json.dumps({"run_at": run_at, "metrics": result["metrics"],

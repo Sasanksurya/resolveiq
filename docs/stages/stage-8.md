@@ -12,22 +12,22 @@ Sources: `docs/PROJECT_PLAN.md` (Stage 7 leftovers, Stage 8), `docs/stages/stage
 | Prompt store | Files in `config/prompts/*.yaml` (id, version, template). A lock file (`config/prompts/prompts.lock.json`) pins each version's SHA-256; a test fails when the text changes without a version bump. | Free, reviewable in pull requests, no new account. |
 | Langfuse | **Optional**, off unless `LANGFUSE_ENABLED=1` (plus keys). Without it every call is a structured log line (prompt id/version, model, tokens, latency). | No new account needed for the gate. To use it: sign up for the free Langfuse Hobby plan. |
 | Quality tracking | MLflow (already in ml-service) with a SQLite store, experiment `riq-quality`; one run per scorecard / judge / RAGAS report. | Free, local, same tool as the classifier registry. |
-| Regression alert | Compare each run with the previous tracked run; a drop beyond the tolerance (2 points for rates, 0 for bad counts) writes `alerts/quality-alert.md`, exits 1, and emails `ALERT_EMAIL` when `NOTIFY_MODE` allows (console by default). | Same rules as the CI eval gate. |
+| Regression alert | Compare each run with the latest earlier comparable run (same source, same LLM mode); a drop beyond the tolerance in `config/quality_rules.yaml` (shared with the CI eval gate: 2 points for rates, 0 for bad counts) tags the MLflow run `regression=true`, writes `artifacts/alerts/quality-alert-<run>.md` and exits 3, so a cron job or CI step fails loudly. | One rule set for CI and tracking; no email setup needed. |
 | SDK | `sdk/python` (package `resolveiq`, httpx only): `complaints.create`, `complaints.status`, `customers.complaints`, `webhooks.verify`. | The bank's developers write one line instead of raw HTTP. |
 | Shadow mode | `SHADOW_MODE=1`: the pipeline runs and drafts are logged, but no customer email and no bank webhook is sent (rows recorded as `logged`). | Try new prompts or models on live traffic safely. |
 | Gate stack | A throwaway database (`resolveiq_gate8`) on the running compose Postgres, the Stage 8 gateway run locally with uvicorn, the compose mock-bank and ml-service. Compose keeps running. | The Groq script needs the compose DB; the compose gateway runs Stage 6 code. |
 
 ## Sessions
 
-### Session 1 — Python SDK + shadow mode
+### Session 1 — Python SDK + shadow mode *(done 30 Nov)*
 `sdk/python/resolveiq` + tests (mocked HTTP) + README example; `SHADOW_MODE` in the outbox sender.
 **Done when:** SDK tests pass, including verifying a signature made by the gateway's signer; shadow mode sends nothing in a test.
 
-### Session 2 — Prompt versioning
+### Session 2 — Prompt versioning *(done 30 Nov)*
 `riq_pipeline/prompts.py` + `config/prompts/`; the draft and second-opinion prompts load from files; every LLM call logs prompt id/version, model, tokens and latency; the case stores the prompt version and model with its draft. CI: a prompt-lock test in the normal test job, and `config/prompts/**` added to the `llm-eval` path filter. `scripts/prompt_change_triggers.py` shows which workflows a set of changed files triggers.
 **Done when:** changing a prompt without bumping the version fails a test; a case shows its prompt version.
 
-### Session 3 — Quality tracking in MLflow
+### Session 3 — Quality tracking in MLflow *(done 30 Nov; RAGAS + judge runners queued, they need live LLM calls)*
 `ml_service/quality.py`: log a scorecard (or judge / RAGAS) report as an MLflow run and alert on a drop. `scorecard --mock-llm` for an offline run. RAGAS and the LLM judge need LLM calls: their runners are queued for the live overnight job; the logger already accepts their reports.
 **Done when:** a run's metrics are visible in MLflow, and a simulated drop raises an alert.
 

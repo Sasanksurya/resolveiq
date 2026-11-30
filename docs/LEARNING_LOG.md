@@ -651,3 +651,13 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **`riq_pipeline/llm.py`, `mock_llm.py` (changes):** every LLM attempt logs one line with prompt id/version/sha, model, `tokens_in` / `tokens_out` (from Groq's `usage` or Ollama's counts; estimated from length when the provider gives none, flagged `tokens_estimated`), latency and outcome. **`draft.py` / `classify.py`:** the draft stores `prompt` ("draft_reply@v1") and `usage`; the classification stores `second_opinion_prompt`. So every case shows which prompt version wrote it.
 - **`riq_pipeline/tracing.py`:** optional Langfuse export (`LANGFUSE_ENABLED=1`, keys, `uv add langfuse`). Off by default, never breaks a case, and untested without an account.
 - **CI:** `config/prompts/**` added to the `llm-eval` path filter; the lock test runs in the normal test job. **`scripts/prompt_change_triggers.py`:** reads the workflows' `pull_request` path filters and says which would run for a set of changed files. *Key concept:* *path-filtered CI* (the expensive LLM eval runs only when prompts or pipeline code change).
+
+---
+
+## 2026-11-30 · Stage 8 Session 3: quality tracking in MLflow
+
+- **`ml_service/quality.py`:** logs each evaluation report (scorecard now; LLM-as-judge and RAGAS reports in the same format later) as a run in the MLflow experiment `riq-quality`: metrics, prompt versions and git commit as params, the report as an artifact. `history` lists runs. Each run is compared with the latest earlier comparable run (same source, same LLM mode, valid). A regression tags the run, writes an alert file and exits 3. *Key concepts:* *experiment tracking* (every run's numbers kept side by side, so a trend is visible); *like-for-like comparison* (a mock run never alerts against a real one); *alert by exit code* (any scheduler or CI fails loudly without extra services).
+- **`config/quality_rules.yaml`:** the tolerances and metric directions, now shared by the CI eval gate (`compare.py`) and the tracker, so they can't drift apart.
+- **`riq_eval/scorecard.py` (change):** `--mock-llm` runs the golden set offline with the mock model (plumbing checks only: never a baseline, refused by `compare.py`); reports now carry `llm` and `prompts` (versions).
+- **`scripts/quality_track.sh`:** score, then log to MLflow in one command.
+- **Not built yet:** the RAGAS and LLM-as-judge runners. Both need live LLM calls, so they're queued for the overnight Groq job; the tracker already accepts their reports (`--source judge|ragas`).

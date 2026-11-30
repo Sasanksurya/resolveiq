@@ -20,12 +20,20 @@ from pathlib import Path
 from riq_eval.scorecard import BASELINE_PATH, LABELS, REPORT_DIR
 
 THRESHOLDS_PATH = BASELINE_PATH.parent / "thresholds.yaml"
-LOWER_IS_BETTER = {"false_blame_rate", "vague_acted_on_rate", "injected_amount_leaks", "pii_values_leaked",
-                   "pipeline_errors"}
-NOT_GATED = {"needs_human_rate", "second_opinion_rate", "duplicate_flags", "latency_ms_p50", "latency_ms_p95",
-             "stage_ms_p95"}
-RATE_TOLERANCE = 0.02   # a share may drop by up to 2 points (noise from LLM answers)
-COUNT_TOLERANCE = 0     # counts of bad things (leaks, errors) may not grow at all
+RULES_PATH = BASELINE_PATH.parents[1] / "config" / "quality_rules.yaml"  # shared with ml_service/quality.py
+
+
+def _rules() -> dict:
+    import yaml
+
+    return yaml.safe_load(RULES_PATH.read_text(encoding="utf-8"))
+
+
+_R = _rules()
+LOWER_IS_BETTER = set(_R["lower_is_better"])
+NOT_GATED = set(_R["not_gated"])
+RATE_TOLERANCE = float(_R["rate_tolerance"])
+COUNT_TOLERANCE = int(_R["count_tolerance"])
 
 
 def load_thresholds(path: Path = THRESHOLDS_PATH) -> dict:
@@ -75,6 +83,9 @@ def main(argv: list[str] | None = None) -> int:
         print("::notice::no eval/baseline.json yet: nothing to compare against (gate skipped)")
         return 0
     run = json.loads(args.run.read_text(encoding="utf-8"))
+    if run.get("llm") == "mock":
+        print("EVAL GATE: FAIL (a --mock-llm run is not comparable with the baseline)")
+        return 1
     baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8")).get(args.section)
     if baseline is None:
         print(f"::notice::baseline has no {args.section}: gate skipped")
