@@ -9,7 +9,7 @@ from app.notify import OutboxSender
 from app.webhook import HEADER, poster_from_env, sign, verify
 
 from tests.conftest import BANK_KEY, file, login
-from tests.test_stage6 import ME, drain, stack
+from tests.test_stage6 import ME, alert_to, drain, stack  # noqa: F401  (alert_to: autouse fixture)
 
 SECRET = "s3cret-for-tests"
 
