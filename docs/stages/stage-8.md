@@ -45,20 +45,35 @@ Sources: `docs/PROJECT_PLAN.md` (Stage 7 leftovers, Stage 8), `docs/stages/stage
 6. the governance docs exist and match the code
 7. RIQ-10002 unchanged
 
-## Gate result (30 Nov 2026): **PASS**, 7/7
+### Session 6 — Leftovers *(done 30 Nov)*
+Classifier promotion gate (`ml_service/promotion.py`, `config/promotion_rules.yaml`); Prefect flow for the RBI re-index with recall@5 in MLflow (`pipelines/rbi_retrieval_flow.py`); Hinglish + Telugu-English checks through classify and fact extraction (`tests/test_multilingual.py`, plus Telugu terms in `signals.py`); Hugging Face upload script (`scripts/publish_hf.sh`, dry run only). Gate extended with checks 7–10.
+
+| Topic | Decision | Why |
+|---|---|---|
+| Promotion rule | Candidate's test macro-F1 must beat the `champion` alias's; no category's F1 may drop > 0.03. Verdicts tagged on the version; exit 4 on rejection. | An average can rise while a small category collapses. |
+| Orchestrator | Prefect 3, local ephemeral API (no Cloud). | Free; retries and task states with no server to run. |
+| Recall@5 data | Golden cases that name their clause (83: en, hi-en, te-en), expected category passed in. | Measures retrieval alone. |
+| Multilingual | Assert what code owns (keyword category, mistake, amounts, dates, refs, redaction); the mock LLM's category isn't compared. | No live LLM. |
+| Hugging Face | `huggingface_hub` from ml-service's venv; `HF_TOKEN` in `.env.example`. | No new dependency, no account yet. |
+
+## Gate result (30 Nov 2026, rerun): **PASS**, 11/11
 
 Run with `scripts/stage8_gate.sh` (evidence: [stage-8-gate.md](stage-8-gate.md)). Compose kept running; no Groq calls; nothing sent.
 
 | # | Check | Result |
 |---|---|---|
-| 1 | SDK works against the running gateway (create, idempotent retry, status, approve → Resolved, customer list, webhook verify) | PASS |
-| 2 | Prompt version recorded on a case (`draft.prompt = draft_reply@v1`, model, tokens; audit row; log line) | PASS |
-| 3 | A deliberate prompt change triggers the eval job (and an unversioned change fails the lock test) | PASS |
-| 4 | An MLflow run shows the quality metrics (experiment `riq-quality`) | PASS |
-| 5 | A simulated metric drop raises an alert (exit 3, run tagged, alert file) | PASS |
+| 1 | SDK works against the running gateway | PASS |
+| 2 | Prompt version recorded on a case | PASS |
+| 3 | A deliberate prompt change triggers the eval job | PASS |
+| 4 | An MLflow run shows the quality metrics | PASS |
+| 5 | A simulated metric drop raises an alert | PASS |
 | 6 | Governance docs exist and match the code | PASS |
-| 7 | RIQ-10002 unchanged | PASS |
+| 7 | Classifier promotion gate (v3 rejected: macro-F1 +0.053 but Student loan −0.060) | PASS |
+| 8 | Prefect retrieval flow: recall@5 1.000, MRR 0.994 on 83 cases, tracked in MLflow | PASS |
+| 9 | Multilingual: 101 tests; hi-en 15/15, te-en 15/15 | PASS |
+| 10 | Hugging Face upload script (dry run, 21 files staged) | PASS |
+| 11 | RIQ-10002 unchanged | PASS |
 
-The gate's quality numbers come from the **mock** LLM (40 cases), so they check the plumbing, not model quality.
+The gate's quality numbers come from the **mock** LLM, so they check the plumbing, not model quality. Recall@5 is 1.000 because the rule filter leaves few candidates; it becomes a harder test as more circulars are indexed.
 
-Still open from the Stage 8 plan list: the MLflow registry promotion gate, the RAGAS and LLM-judge runners (they need live calls), Prefect/Airflow pipelines with recall@5 tracking, multilingual responsible-AI checks, service-request categories, and publishing to Hugging Face.
+Still open: RAGAS and LLM-judge runners (live calls), Prefect flow for the CFPB ingest, service-request categories, the actual Hugging Face upload (needs an account), native-Telugu-script keyword rules.

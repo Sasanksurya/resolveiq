@@ -1,4 +1,5 @@
-"""Stage 8 gate: SDK, prompt versions, eval trigger, MLflow tracking + alert, governance, RIQ-10002.
+"""Stage 8 gate: SDK, prompt versions, eval trigger, MLflow tracking + alert, governance, promotion gate,
+Prefect recall@5 flow, multilingual checks, Hugging Face dry run, RIQ-10002.
 
     scripts/stage8_gate.sh
 
@@ -279,6 +280,95 @@ def check_alert() -> str:
             f"alert file {alerts[0].name}")
 
 
+SCRATCH_ENV = {"MLFLOW_DISABLE_AGENT_HINT": "1", "PREFECT_SERVER_ANALYTICS_ENABLED": "false"}
+
+
+@check("classifier promotion gate (macro-F1 up, no category drops > threshold)")
+def check_promotion() -> str:
+    db = SCRATCH / "promotion.db"
+    db.unlink(missing_ok=True)
+    env = {**os.environ, **SCRATCH_ENV, "MLFLOW_TRACKING_URI": f"sqlite:///{db}", "PYTHONPATH": str(ML)}
+    r = subprocess.run(["uv", "run", "--quiet", "python", str(REPO / "scripts" / "gate8_promotion_demo.py")],
+                       cwd=ML, env=env, capture_output=True, text=True, timeout=600)
+    line = next((x for x in r.stdout.splitlines() if x.startswith("GATE_JSON ")), None)
+    assert r.returncode == 0 and line, r.stdout[-400:] + r.stderr[-400:]
+    out = json.loads(line.removeprefix("GATE_JSON "))
+    v = out["versions"]
+    assert out["codes"] == [0, 0, 4] and out["champion"] == "2", out
+    assert [x["promotion"] for x in v] == ["promoted", "promoted", "rejected"] and "drop" in v[2]["reasons"], v
+    return (f"scratch registry, real CLI `ml_service.promotion check`: v1 promoted (no champion); v2 promoted "
+            f"({v[1]['reasons']}); v3 REJECTED (exit 4) although macro-F1 rose: {v[2]['reasons']}; "
+            f"alias champion stays on v{out['champion']}; verdicts tagged on each version")
+
+
+def retrieval_flow(json_out: Path) -> subprocess.CompletedProcess:
+    env = {**os.environ, **SCRATCH_ENV, "MLFLOW_TRACKING_URI": f"sqlite:///{SCRATCH / 'retrieval.db'}",
+           "PREFECT_HOME": str(SCRATCH / "prefect")}
+    return subprocess.run(["uv", "run", "--quiet", "python", "rbi_retrieval_flow.py", "--ml-url",
+                           "http://127.0.0.1:8002", "--json", str(json_out)], cwd=REPO / "pipelines", env=env,
+                          capture_output=True, text=True, timeout=900)
+
+
+@check("Prefect retrieval flow tracks recall@5 in MLflow")
+def check_retrieval_flow() -> str:
+    (SCRATCH / "retrieval.db").unlink(missing_ok=True)
+    shutil.rmtree(SCRATCH / "prefect", ignore_errors=True)
+    runs = []
+    for i in (1, 2):
+        out = SCRATCH / f"retrieval-{i}.json"
+        r = retrieval_flow(out)
+        assert r.returncode == 0, f"flow exit {r.returncode}: {(r.stdout + r.stderr)[-500:]}"
+        assert "Finished in state Completed()" in r.stdout + r.stderr, "Prefect flow did not complete"
+        runs.append(json.loads(out.read_text()))
+    first, second = runs
+    m = second["metrics"]
+    assert second["mode"] == "vectors+rerank", second["mode"]
+    assert second["previous"] == first["recall_at_5"] and not second["regression"]
+    assert {"recall_at_5.en", "recall_at_5.hi-en", "recall_at_5.te-en"} <= set(m), m
+    return (f"flow rbi-retrieval (local Prefect, 6 tasks) ran twice with ml-service embeddings + reranker: "
+            f"recall@5 {m['recall_at_5']:.3f}, MRR {m['mrr']:.3f} on {m['cases']} golden cases "
+            f"(en {m['recall_at_5.en']:.2f}, hi-en {m['recall_at_5.hi-en']:.2f}, te-en {m['recall_at_5.te-en']:.2f}); "
+            f"runs in MLflow experiment riq-retrieval, the 2nd compared with the 1st (regression=false)")
+
+
+@check("multilingual: Hinglish + Telugu-English through classify and fact extraction")
+def check_multilingual() -> str:
+    r = subprocess.run(["uv", "run", "--quiet", "pytest", "-q", "-p", "no:warnings", "tests/test_multilingual.py"],
+                       cwd=REPO / "services" / "pipeline-worker", capture_output=True, text=True, timeout=600)
+    summary = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr[-300:]
+    assert r.returncode == 0, summary
+    from riq_pipeline.signals import india_hint
+
+    rows = [json.loads(x) for x in (REPO / "eval" / "golden" / "golden.jsonl").read_text().splitlines()]
+    per = {}
+    for row in rows:
+        e = row["expected"]
+        if row["language"] in {"hi-en", "te-en"} and e["mistake_type"]:
+            h = india_hint(row["text"])
+            ok = h.category == e["rbi_category"] and h.claimed_issue and h.claimed_issue.name == e["mistake_type"]
+            per.setdefault(row["language"], []).append(bool(ok))
+    assert all(all(v) for v in per.values()), per
+    return (f"tests/test_multilingual.py: {summary} (golden hi-en + te-en cases, ML down and ML disagreeing, "
+            "mock LLM; amounts, dates, refs, PII redaction; hand-written + Telugu-script cases); keyword category + "
+            "mistake: " + ", ".join(f"{k} {sum(v)}/{len(v)}" for k, v in sorted(per.items())))
+
+
+@check("Hugging Face upload script ready (dry run)")
+def check_hf() -> str:
+    out = SCRATCH / "hf-staging"
+    r = subprocess.run(["bash", str(REPO / "scripts" / "publish_hf.sh"), "your-hf-username", "--dry-run", "--out",
+                        str(out)], capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stdout + r.stderr
+    need = ["dataset/golden.jsonl", "dataset/README.md", "model/README.md", "model/classifier_model.sha256"]
+    assert all((out / f).exists() for f in need), [f for f in need if not (out / f).exists()]
+    has_model = (out / "model" / "model" / "MLmodel").exists()
+    cards = [(out / f).read_text().startswith("---\n") for f in ("model/README.md", "dataset/README.md")]
+    assert all(cards) and "HF_TOKEN=" in (REPO / ".env.example").read_text()
+    n = sum(1 for f in out.rglob("*") if f.is_file())
+    return (f"scripts/publish_hf.sh --dry-run staged {n} files: model card + {'MLflow model' if has_model else 'NO model (run fetch_model.sh)'}"
+            " + SHA-256 pin, dataset card + golden.jsonl; HF_TOKEN in .env.example. Not uploaded (no HF account yet)")
+
+
 @check("governance docs exist and match the code")
 def check_governance() -> str:
     import check_governance
@@ -316,6 +406,10 @@ def main() -> int:
     check_mlflow()
     check_alert()
     check_governance()
+    check_promotion()
+    check_retrieval_flow()
+    check_multilingual()
+    check_hf()
     after = fingerprint()
     results.append(("RIQ-10002 unchanged", before == after and bool(before), "md5 of the case row + audit rows identical"))
     log(f"{'PASS' if results[-1][1] else 'FAIL'}  RIQ-10002 unchanged")

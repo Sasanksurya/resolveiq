@@ -425,12 +425,17 @@ Build in 10 stages, with no calendar weeks. The moment a stage passes its gate c
 
 - [x] Prompt versions (versioned files + lock; Langfuse optional), model and prompt cards, governance docs checked against the code
 - [x] Quality runs in MLflow with a regression alert; prompt changes trigger the CI eval
-- [ ] MLflow registry promotion gate; RAGAS and LLM-as-judge runners (need live LLM calls)
-- [ ] Airflow or Prefect pipelines for CFPB ingest and RBI re-index; recall@5 tracking
-- [ ] Responsible-AI checks across languages; service-request categories; model and test dataset on Hugging Face
+- [x] MLflow registry promotion gate (macro-F1 must improve, no category may drop > 3 points)
+- [ ] RAGAS and LLM-as-judge runners (need live LLM calls)
+- [x] Prefect pipeline for the RBI re-index with recall@5 (and MRR) tracked in MLflow
+- [ ] Prefect pipeline for the CFPB ingest
+- [x] Responsible-AI checks across languages (Hinglish + Telugu-English through classify and fact extraction)
+- [x] Hugging Face upload script for the model and test dataset, with cards (`scripts/publish_hf.sh`)
+- [ ] Model and test dataset actually on Hugging Face (needs an HF account and token)
+- [ ] Service-request categories
 
 *Gate:* every proof item in the skills table exists.
-*Session gate (30 Nov 2026):* **PASS**, 7/7 on the Stage 8 checks you set ([stage-8.md](stages/stage-8.md), [stage-8-gate.md](stages/stage-8-gate.md)). The three open items above are still needed for the plan's full Stage 8 gate.
+*Session gate (30 Nov 2026, rerun):* **PASS**, 11/11 ([stage-8.md](stages/stage-8.md), [stage-8-gate.md](stages/stage-8-gate.md)). The unticked items above are still needed for the plan's full Stage 8 gate.
 
 **Stage 9 — Monitoring, backups and incident drill**
 
