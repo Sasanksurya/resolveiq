@@ -620,3 +620,16 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **`app/webhook.py` (gateway) + `app/webhooks.py` (mock bank):** HMAC-SHA256 signed webhook (`X-RIQ-Signature: t=…,v1=…` over `"<t>.<body>"`), 5-minute replay window, constant-time compare. The approval writes a `bank_webhook` outbox row in the same transaction; the notification-service posts it, retries with growing waits, then dead-letters and alerts. *Key concepts:* *message authentication* (only someone with the key can make a valid signature); *replay protection* (the timestamp is signed, so an old request can't be resent).
 - **Status messages + endpoints:** every change of the public status (Registered / In progress / Resolved) writes one `inbox` outbox row in the same transaction; the sender marks it `logged` (the simulated SMS). `GET /v1/complaints/{id}/status` and `GET /v1/customers/{id}/complaints` (bank API key) return only status, dates and messages, never complaint text or amounts. *Key concept:* *a customer-safe projection* (a separate, smaller view of the case for the outside world).
 - **`frontend/src/pages/MyComplaints.tsx`:** the "My complaints" page: each complaint's status badge and its message inbox, polling while a case is open. nginx/Vite add the bank key on `/intake/customers/N/complaints`.
+
+---
+
+## 2026-11-30 · Stage 7 Session 5: gate (PASS 7/7)
+
+- **`scripts/stage7_gate.py` / `.sh`:** fingerprints RIQ-10002, stops compose, starts the kind node, installs the chart into an empty namespace, runs the checks through the ingress, uninstalls, stops the node, starts compose, and fingerprints again. Writes `docs/stages/stage-7-gate.md`.
+- **Mock LLM second opinion:** the real classifier wasn't sure about the test complaint and asked the LLM; the mock now answers with a keyword rule (UPI → DIGITAL_BANKING, …), so the case reaches a draft.
+- **What the gate runs taught (11 runs):**
+  - an unquoted `{1,12}` in an nginx regex location crashed the frontend (the build now runs `nginx -t`);
+  - Python on Linux doesn't resolve `*.localhost` (the gate calls 127.0.0.1 with a `Host` header);
+  - an HPA "pass" that happened before any load proves nothing (the check now starts from 1 replica);
+  - `kubectl delete --force` removes the pod object at once, but the container dies a moment later, so it can't prove "killed mid-job". The check now SIGKILLs the worker process from the node, right after it reserves a job.
+  - *Key concepts:* *orphaned job* (reserved, never acknowledged; reclaimed when its lease expires: here 64 s after the crash for a 60 s lease); *a test must be able to fail* (several early passes were really timing luck).
