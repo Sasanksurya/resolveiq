@@ -22,6 +22,9 @@ docker build -q -t riq-gateway:$TAG -f services/gateway-api/Dockerfile .
 docker build -q -t riq-ml:$TAG --build-arg BAKE_MODELS=1 -f services/ml-service/Dockerfile .
 docker build -q -t riq-mock-bank:$TAG services/mock-bank
 docker build -q -t riq-frontend:$TAG frontend
+# The nginx config is a template filled in at start; check it renders and parses.
+docker run --rm -e BANK_API_KEY=check -e GATEWAY_URL=http://127.0.0.1:9 riq-frontend:$TAG \
+  sh -c '/docker-entrypoint.sh nginx -t' >/dev/null 2>&1 || { echo "frontend nginx config is invalid" >&2; exit 1; }
 docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep ":$TAG"
 
 if [ "${1:-}" = "--load" ]; then

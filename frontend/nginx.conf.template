@@ -29,7 +29,7 @@ server {
     }
 
     # "My complaints": GET only, customer id digits only, key added server-side.
-    location ~ ^/intake/customers/[0-9]{1,12}/complaints$ {
+    location ~ "^/intake/customers/[0-9]{1,12}/complaints$" {
         limit_except GET { deny all; }
         rewrite ^/intake/customers/([0-9]+)/complaints$ /v1/customers/$1/complaints break;
         proxy_pass ${GATEWAY_URL};
