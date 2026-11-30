@@ -198,27 +198,44 @@ def check_end_to_end(auth: dict) -> None:
 
 
 def check_self_heal(auth: dict) -> None:
+    """Kill every worker pod while the case's job is reserved (in the queue's processing list),
+    then require: a replacement pod created after the kill, the job reclaimed when its lease
+    expires (QUEUE_LEASE_S=60), and the case finished exactly once."""
+    name = "kill a pod → it self-heals"
+    processing = "riq:q:pipeline:processing"
     try:
         old = kc("get pods -l app.kubernetes.io/name=pipeline-worker -o jsonpath='{.items[*].metadata.name}'").split()
         case_id = file_complaint(UPI_TEXT.replace("Sasank Test", "S. Test") + " Please help.", None)
-        wait(lambda: case_of(case_id, auth)["status"] == "processing" or None, 30, every=0.5)
-        kc(f"delete pod {' '.join(old)} --grace-period=0 --force", check=False)
-        log(f"killed worker {old} while {case_id} was in flight")
+        # Block inside the redis pod until a worker has reserved the job, then kill at once.
+        kc(f"exec deploy/redis -- sh -c 'for i in $(seq 600); do [ \"$(redis-cli LLEN {processing})\" -gt 0 ] "
+           "&& exit 0; sleep 0.05; done; exit 1'", timeout=60)
+        killed_at = time.time()
+        kc(f"delete pod {' '.join(old)} --grace-period=0 --force --wait=false", check=False)
+        in_flight = int(kc(f"exec deploy/redis -- redis-cli LLEN {processing}"))
+        status_at_kill = case_of(case_id, auth)["status"]
+        log(f"killed {old} at {status_at_kill!r}, {in_flight} job(s) still reserved")
+        assert in_flight > 0 and status_at_kill not in TERMINAL, (
+            f"kill landed after the case finished ({status_at_kill}); rerun the gate")
 
         def new_ready():
             pods = json.loads(kc("get pods -l app.kubernetes.io/name=pipeline-worker -o json"))["items"]
             return [p["metadata"]["name"] for p in pods if p["metadata"]["name"] not in old
-                    and all(c.get("ready") for c in p["status"].get("containerStatuses", [{}]))] or None
-        new = wait(new_ready, 180)
+                    and datetime.fromisoformat(p["metadata"]["creationTimestamp"].replace("Z", "+00:00"))
+                    .timestamp() >= killed_at - 2
+                    and p["status"].get("containerStatuses")
+                    and all(c.get("ready") for c in p["status"]["containerStatuses"])] or None
+        new = wait(new_ready, 240)
         assert new, "no replacement worker became Ready"
-        case = wait(lambda: (c := case_of(case_id, auth))["status"] in TERMINAL and c, 240)
+        case = wait(lambda: (c := case_of(case_id, auth))["status"] in TERMINAL and c, 300)
         assert case, f"{case_id} did not finish after the kill"
+        took = time.time() - killed_at
         finished = [a for a in case["audit"] if a["action"] in STATUS_ACTIONS]
         assert len(finished) == 1, f"finished {len(finished)} times"
-        record("kill a pod → it self-heals", True, f"worker {old[0]} force-killed mid-case; Deployment started "
-               f"{new[0]}; {case_id} resumed and finished once ({case['status']})")
+        record(name, True, f"{len(old)} worker pod(s) force-killed while {case_id}'s job was reserved "
+               f"(case still {status_at_kill!r}); replacement {new[0]} created and Ready; job reclaimed after "
+               f"its lease and the case finished once ({case['status']}) {took:.0f} s after the kill")
     except Exception as exc:  # noqa: BLE001
-        record("kill a pod → it self-heals", False, str(exc)[:300])
+        record(name, False, str(exc)[:300])
 
 
 def check_hpa() -> None:
