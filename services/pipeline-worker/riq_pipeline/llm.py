@@ -165,6 +165,10 @@ class LLMChain:
     @classmethod
     def from_env(cls) -> LLMChain:
         load_env()
+        if os.environ.get("LLM_PROVIDER", "groq").strip().lower() == "mock":
+            from riq_pipeline.mock_llm import MockLLM  # offline, no API key (Kubernetes / demos)
+
+            return cls([MockLLM()])
         client = _groq_client()
         models: list[StructuredLLM] = [
             GroqLLM(client, os.environ.get("GROQ_MODEL") or DEFAULT_MODEL),

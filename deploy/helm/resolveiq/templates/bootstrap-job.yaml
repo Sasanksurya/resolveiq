@@ -1,0 +1,50 @@
+# Fills the empty cluster database: seed the mock bank, migrate the riq schema (app role,
+# LangGraph checkpoint tables), then index the RBI clauses through ml-service.
+# Every step is safe to re-run. `helm install --wait --wait-for-jobs` waits for it.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: bootstrap-{{ .Release.Revision }}
+  labels: {{- include "riq.labels" . | nindent 4 }}
+spec:
+  backoffLimit: 4
+  template:
+    metadata:
+      labels: {{- include "riq.selector" "bootstrap" | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      {{- include "riq.podSecurity" . | nindent 6 }}
+      initContainers:
+        - name: seed-bank
+          image: {{ include "riq.image" (list "riq-mock-bank" .) }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: ["sh", "-c", "until python -c 'import psycopg,os; psycopg.connect(os.environ[\"DATABASE_URL\"]).close()' 2>/dev/null; do echo waiting for postgres; sleep 3; done; python seed.py"]
+          envFrom: [{configMapRef: {name: resolveiq-config}}]
+          env: &adminEnv
+{{ include "riq.secret" (list "POSTGRES_PASSWORD" .) | indent 12 }}
+            - name: DATABASE_URL
+              value: "postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@postgres:5432/$(POSTGRES_DB)"
+{{ include "riq.secret" (list "MOCK_BANK_DB_PASSWORD" .) | indent 12 }}
+{{ include "riq.secret" (list "RIQ_APP_DB_PASSWORD" .) | indent 12 }}
+{{ include "riq.secret" (list "TEST_CUSTOMER_EMAIL" .) | indent 12 }}
+{{ include "riq.secret" (list "TEST_CUSTOMER_PHONE" .) | indent 12 }}
+            - {name: ML_SERVICE_URL, value: "http://ml-service:8000"}
+          {{- include "riq.containerSecurity" . | nindent 10 }}
+          resources: {{- toYaml .Values.bootstrap.resources | nindent 12 }}
+        - name: migrate
+          image: {{ include "riq.image" (list "riq-gateway" .) }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: ["python", "-m", "app.migrate"]
+          envFrom: [{configMapRef: {name: resolveiq-config}}]
+          env: *adminEnv
+          {{- include "riq.containerSecurity" . | nindent 10 }}
+          resources: {{- toYaml .Values.bootstrap.resources | nindent 12 }}
+      containers:
+        - name: index-rbi
+          image: {{ include "riq.image" (list "riq-gateway" .) }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: ["sh", "-c", "until python -c 'import urllib.request; urllib.request.urlopen(\"http://ml-service:8000/health\", timeout=3)' 2>/dev/null; do echo waiting for ml-service; sleep 5; done; python -m riq_pipeline.index_rbi"]
+          envFrom: [{configMapRef: {name: resolveiq-config}}]
+          env: *adminEnv
+          {{- include "riq.containerSecurity" . | nindent 10 }}
+          resources: {{- toYaml .Values.bootstrap.resources | nindent 12 }}

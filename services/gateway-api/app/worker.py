@@ -15,9 +15,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import signal
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 from riq_pipeline.jobqueue import Job, JobQueue, Worker
 
@@ -50,13 +52,25 @@ def build_runtime(repo: CaseRepo, pipeline, queue: JobQueue, notifier, contact_o
                    OutboxSender(repo, notifier, contact_of, alerter), pipeline)
 
 
-def tick(rt: Runtime, block_s: float = 2.0) -> str | None:
-    """One loop step: at most one pipeline job, then any due outbox rows."""
-    outcome = rt.worker.run_once(block_s)
+def heartbeat(path: str | None = None) -> None:
+    """Touch a file each loop; the Kubernetes liveness probe fails when it goes stale."""
+    path = path or os.environ.get("HEARTBEAT_FILE", "/tmp/riq-heartbeat")
     try:
-        rt.outbox.run_once()
-    except Exception:  # noqa: BLE001 - a DB blip in the outbox must not stop case processing
-        log.exception("outbox pass failed")
+        Path(path).touch()
+    except OSError:
+        pass
+
+
+def tick(rt: Runtime, block_s: float = 2.0, send_outbox: bool = True) -> str | None:
+    """One loop step: at most one pipeline job, then any due outbox rows (unless the
+    notification-service sends them: WORKER_OUTBOX=0)."""
+    outcome = rt.worker.run_once(block_s)
+    if send_outbox:
+        try:
+            rt.outbox.run_once()
+        except Exception:  # noqa: BLE001 - a DB blip in the outbox must not stop case processing
+            log.exception("outbox pass failed")
+    heartbeat()
     return outcome
 
 
@@ -99,10 +113,11 @@ def main(argv: list[str] | None = None) -> None:
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    log.info(json.dumps({"event": "worker_started", "queue": queue.stats()}))
+    send_outbox = os.environ.get("WORKER_OUTBOX", "1") != "0"
+    log.info(json.dumps({"event": "worker_started", "queue": queue.stats(), "outbox": send_outbox}))
     try:
         while not stopping["now"]:
-            tick(rt)
+            tick(rt, send_outbox=send_outbox)
     finally:
         cp_pool.close()
         pool.close()

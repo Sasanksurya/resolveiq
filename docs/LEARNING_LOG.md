@@ -599,3 +599,13 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **Data fix:** the mock bank's planted test customer (id 201) still had an email from an older seed, so the allowlist correctly blocked the first gate email. That one bank row now matches `TEST_CUSTOMER_EMAIL` (DB backed up first, `~/resolveiq-backups/`).
 - **Telegram:** optional and disabled; email is the only delivery channel for now.
 - **Gate check 7 (`scripts/stage6_gate.py`):** the Stage 4 prompt-injection check, rerun through the queue with a mocked LLM *scripted to obey* the injected order. It is never called: code flags the injection at classify, so the case goes to a human, no amounts change, and approve is refused. *Key concept:* *test the defence against a model that fails* (a well-behaved mock would pass even with no defence).
+
+---
+
+## 2026-11-30 · Stage 7 Session 1: production images (branch `feat/stage-7-k8s`)
+
+- **`docs/stages/stage-7.md`:** the Stage 7 plan and its decisions (kind, small RAM budget, mock LLM in the cluster, one image per codebase).
+- **`riq_pipeline/mock_llm.py` + `LLM_PROVIDER=mock`:** an offline model that copies the code-computed facts and clause ids from the prompt into a `Draft`, so the real guardrails still check it; it has no answer for the classifier's second opinion (that path goes to a human). *Key concept:* *test double at the provider boundary*: the whole pipeline runs for real except the one paid, networked call.
+- **`app/notifier_service.py` + `WORKER_OUTBOX`:** the outbox sender as its own process (the Kubernetes `notification-service`); the worker can stop sending with `WORKER_OUTBOX=0`. Both touch a heartbeat file each loop. *Key concepts:* *single responsibility per deployment* (scale the worker without sending twice as many emails); *heartbeat liveness* (a process with no HTTP port proves it is alive by touching a file; the probe checks its age).
+- **Dockerfiles (gateway, ml-service, mock-bank) rewritten as multi-stage; new `frontend/Dockerfile` + `nginx.conf.template`:** dependencies are resolved in a `build` stage with uv; the runtime stage gets only the venv and the code, runs as uid 10001 (nginx as 101), and has no uv. The ml image can bake in the classifier and the Hugging Face cache (`BAKE_MODELS=1`). The frontend's nginx does what the Vite dev proxy did, adding the bank API key server-side. *Key concepts:* *multi-stage builds* (build tools never ship); *non-root containers*; *immutable images* (models inside the image, so every pod starts the same, with no download).
+- **`scripts/k8s_build.sh`:** copies the model and the HF cache into `deploy/build/` (gitignored) and builds `riq-gateway`, `riq-ml`, `riq-mock-bank`, `riq-frontend` (tag `stage7`).

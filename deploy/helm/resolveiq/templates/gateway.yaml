@@ -1,0 +1,38 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway-api
+  labels: {{- include "riq.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.gateway.replicas }}
+  selector:
+    matchLabels: {{- include "riq.selector" "gateway-api" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "riq.selector" "gateway-api" | nindent 8 }}
+    spec:
+      {{- include "riq.podSecurity" . | nindent 6 }}
+      containers:
+        - name: gateway-api
+          image: {{ include "riq.image" (list "riq-gateway" .) }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          ports: [{containerPort: 8000, name: http}]
+          {{- include "riq.appEnv" . | nindent 10 }}
+{{ include "riq.secret" (list "BANK_API_KEY" .) | indent 12 }}
+{{ include "riq.secret" (list "JWT_SECRET" .) | indent 12 }}
+{{ include "riq.secret" (list "ANALYST_USERNAME" .) | indent 12 }}
+{{ include "riq.secret" (list "ANALYST_PASSWORD_HASH" .) | indent 12 }}
+          # Ready = the database answers (/health runs SELECT 1). Alive = the process listens.
+          readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10, timeoutSeconds: 4}
+          livenessProbe: {tcpSocket: {port: http}, initialDelaySeconds: 20, periodSeconds: 20, failureThreshold: 3}
+          {{- include "riq.containerSecurity" . | nindent 10 }}
+          resources: {{- toYaml .Values.gateway.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-api
+  labels: {{- include "riq.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "riq.selector" "gateway-api" | nindent 4 }}
+  ports: [{port: 8000, targetPort: http}]

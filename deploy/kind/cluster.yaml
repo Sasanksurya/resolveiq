@@ -1,0 +1,15 @@
+# One-node kind cluster for ResolveIQ. Ingress on http://riq.localhost:8081 (host port 8081,
+# localhost only), so it never clashes with the compose stack's 8000-8002.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: resolveiq
+nodes:
+  - role: control-plane
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "ingress-ready=true"
+    extraPortMappings:
+      - {containerPort: 80, hostPort: 8081, listenAddress: "127.0.0.1", protocol: TCP}
