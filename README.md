@@ -69,11 +69,11 @@ cd services/ml-service && uv run pytest && uv run python -m ml_service.train
 |---|---|---|---|---|
 | a) TF-IDF + logistic regression (C=16) | 0.676 | **0.684** | **0.687** | 0.872 |
 | b) MiniLM embeddings + LightGBM | 0.640 | 0.638 | 0.646 | 0.859 |
-| c) Groq zero-shot (`qwen/qwen3.8-27b`) | n/a (no training) | *pending* | | |
+| c) Groq zero-shot (`qwen/qwen3.8-27b`) | n/a (no training) | *500/500 rows run; results not written up yet* | | |
 
 Test set: 11,146 complaints. The weakest class is "Debt or credit management" (25 test rows, F1 0.10).
 
-**Model (c) is pending.** Groq's free tier allows about 200k tokens a day for this model (~530 complaints), so (c) runs on a fixed, shuffled, stratified **500-row sample** of the same test set, and (a)/(b) are scored on the same 500 rows for a fair comparison. Answers are cached in `artifacts/llm_cache/`, so a run stopped by the daily limit resumes where it left off. It needs `GROQ_API_KEY` in `.env` (optional `GROQ_MODEL`):
+**Model (c) has run on all 500 sample rows; its scores will be added here.** Groq's free tier allows about 200k tokens a day for this model (~530 complaints), so (c) runs on a fixed, shuffled, stratified **500-row sample** of the same test set, and (a)/(b) are scored on the same 500 rows for a fair comparison. Answers are cached in `artifacts/llm_cache/`, so a run stopped by the daily limit resumes where it left off. It needs `GROQ_API_KEY` in `.env` (optional `GROQ_MODEL`):
 
 ```bash
 cd services/ml-service && uv run python -m ml_service.llm_eval
@@ -167,6 +167,62 @@ GitHub Actions (`.github/workflows/`):
 
 ## Status
 
-Stage 4 (agent, Verify and analyst console MVP) passed its gate locally on 29 Nov 2026: see "Gate result" in `docs/stages/stage-4.md`. Deployment and the LinkedIn post are follow-ups.
+All gates run locally on a laptop (kind for Kubernetes); nothing is deployed publicly yet.
 
-Stage 3 (classifier) is done for models (a) and (b); model (c), Groq zero-shot, resumes on its 500-row sample when the free-tier daily quota frees up. Duplicate detection is **hybrid**, tuned on 200 hand-labelled pairs. A case is a possible duplicate when the embedding cosine is ≥ **0.81** **or** regex-extracted facts match: same amount and identifier (UPI ID, account, card + merchant, loan number, ATM), and the same date unless one complaint gives none. Cosine alone: precision 0.90, recall **0.18**. Hybrid at 0.81: precision **0.97**, recall **0.73**. On a fixed 50/50 split (threshold chosen on one half, measured on the other) the hybrid scores precision 0.87–0.93 and recall 0.86–0.94, vs cosine-only precision 0.82–1.00 and recall 0.14–0.54. Facts come from the raw text at intake; identifiers are stored only as HMAC hashes. Still missed: minimum-balance charges retold in other words (no identifier to match). See [eval/dedup/tune_report.md](eval/dedup/tune_report.md).
+| Stage | What | Status | Gate |
+|---|---|---|---|
+| 1 | Repo, Postgres + pgvector, CFPB data | Done | [PROJECT_PLAN](docs/PROJECT_PLAN.md) |
+| 2 | Mock bank, RBI category map | Done | [PROJECT_PLAN](docs/PROJECT_PLAN.md) |
+| 3 | Classifier | Done for (a) and (b); (c) finished under Stage 5 | [PROJECT_PLAN](docs/PROJECT_PLAN.md) |
+| 4 | Agent, Verify, analyst console (MVP) | Done, PASS | [stage-4.md](docs/stages/stage-4.md) ("Gate result") |
+| 5 | Evaluation and CI gate | **In progress**: model (c) 500/500 done; scorecard cache fill running; RAGAS and judge pending | [stage-5.md](docs/stages/stage-5.md) |
+| 6 | Reliability (queue, retries, fallbacks, dead letters) | Done, PASS | [stage-6-gate.md](docs/stages/stage-6-gate.md) |
+| 7 | Kubernetes (kind + Helm, HPA, self-healing) | Done, PASS 7/7 | [stage-7-gate.md](docs/stages/stage-7-gate.md) |
+| 8 | LLMOps (prompt versions, quality tracking, promotion gate) | Done, PASS 11/11 | [stage-8-gate.md](docs/stages/stage-8-gate.md) |
+| 9 | Monitoring, alerts, backup and restore | Done, PASS 9/9 | [stage-9-gate.md](docs/stages/stage-9-gate.md) |
+| – | Public deployment | Pending | |
+
+The gate LLM calls are mocked (no Groq) in Stages 6–9, so those gates test the plumbing, not draft quality. Draft quality is what Stage 5 will measure.
+
+## Results
+
+**Classifier** (TF-IDF + logistic regression, 11,146-complaint test set): **87% accuracy, 0.68 macro-F1** (0.687 on RBI categories). Full table under "Complaint classifier" above.
+
+**Duplicate detection** is **hybrid**, tuned on 200 hand-labelled pairs. A case is a possible duplicate when the embedding cosine is ≥ **0.81** **or** regex-extracted facts match: same amount and identifier (UPI ID, account, card + merchant, loan number, ATM), and the same date unless one complaint gives none.
+
+| Rule | Pairs | Precision | Recall |
+|---|---|---|---|
+| Cosine only, 0.81 | all 200 | 0.900 | 0.182 |
+| **Hybrid, 0.81** | all 200 | **0.973** | **0.727** |
+| Hybrid, held-out 50/50 split (A→B / B→A) | 93 / 93 | 0.870 / 0.933 | 0.940 / 0.857 |
+| Cosine only, held-out 50/50 split (A→B / B→A) | 93 / 93 | 0.818 / 1.000 | 0.540 / 0.143 |
+
+The "all 200" rows pick and measure the threshold on the same pairs, so they are optimistic. The held-out rows choose the threshold on one half and measure on the other (14 "unsure" pairs are left out). Facts come from the raw text at intake; identifiers are stored only as HMAC hashes. Still missed: minimum-balance charges retold in other words (no identifier to match). See [eval/dedup/tune_report.md](eval/dedup/tune_report.md).
+
+## How to run
+
+**Docker Compose** (the full stack; one-time setup is under Stage 4 above):
+
+```bash
+docker compose up -d
+```
+
+**Helm on kind** (Stage 7; needs Docker, kind, kubectl and Helm). The ingress serves http://riq.localhost:8081:
+
+```bash
+scripts/k8s_up.sh                    # kind cluster + ingress-nginx + metrics-server
+scripts/k8s_build.sh --load          # build the images and load them into kind
+kubectl create namespace resolveiq
+scripts/k8s_secret.sh                # Secret from .env (never written to disk)
+helm install resolveiq deploy/helm/resolveiq -n resolveiq --wait --wait-for-jobs --timeout 12m
+```
+
+Remove it with `helm uninstall resolveiq -n resolveiq` and `kind delete cluster --name resolveiq`.
+
+**Monitoring** (Stage 9; Prometheus, Alertmanager and Grafana, off by default). Grafana is at http://127.0.0.1:3000, Prometheus at :9090, Alertmanager at :9093:
+
+```bash
+docker compose --profile monitoring up -d
+```
+
+Configs live in [deploy/monitoring/](deploy/monitoring/). Backups: `scripts/backup_db.sh`, and `scripts/restore_drill.sh` restores into a throwaway database.
