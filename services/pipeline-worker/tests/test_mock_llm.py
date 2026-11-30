@@ -16,9 +16,16 @@ def test_mock_draft_passes_the_real_guardrails() -> None:
     assert r.draft.citations == ["TAT2019-UPI-4A", "IOS2021-ESCALATION"]
 
 
-def test_mock_has_no_second_opinion() -> None:
+def test_mock_second_opinion_is_a_keyword_match() -> None:
+    opinion = MockLLM().ask("s", TEXT, second_opinion_schema())
+    assert opinion.rbi_category == "DIGITAL_BANKING" and opinion.claimed_issue is None
+
+
+def test_mock_refuses_other_schemas() -> None:
+    from riq_pipeline.draft import Draft
+
     with pytest.raises(LLMFailed):
-        MockLLM().ask("s", TEXT, second_opinion_schema())
+        MockLLM().ask("s", TEXT, Draft)  # no FACTS in the context
 
 
 def test_llm_provider_mock_needs_no_api_key(monkeypatch) -> None:
