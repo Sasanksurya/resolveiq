@@ -11,6 +11,8 @@ dependencies = [
     "psycopg[binary,pool]>=3.3.9",
     "pyjwt>=2.15.1",
     "python-dotenv>=1.2.4",
+    "redis>=5.0",
+    "riq-notify",
     "riq-pipeline",
     "slowapi>=0.1.10",
     "uvicorn>=0.55.0",
@@ -20,6 +22,7 @@ dependencies = [
 package = false
 
 [tool.uv.sources]
+riq-notify = { path = "../notification-service", editable = true }
 riq-pipeline = { path = "../pipeline-worker", editable = true }
 
 [tool.pytest.ini_options]
@@ -28,6 +31,7 @@ pythonpath = ["."]
 
 [dependency-groups]
 dev = [
+    "fakeredis>=2.26",
     "httpx>=0.29.0",
     "pytest>=9.2.0",
 ]

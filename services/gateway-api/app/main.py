@@ -7,6 +7,8 @@ Console side (JWT):      GET /v1/cases, GET /v1/cases/{id},
 Ops:                     GET /health, OpenAPI at /docs
 
 Complaint text is redacted here, before it is stored or the pipeline sees it.
+With REDIS_URL set, a new case is put on the Redis queue (only its id) and the
+pipeline-worker process runs it (`python -m app.worker`); otherwise it runs in-process.
 """
 
 from __future__ import annotations
@@ -66,7 +68,23 @@ def build_pipeline(settings: Settings, repo: CaseRepo, checkpointer) -> Pipeline
     return Pipeline(repo, RetryingBank(BankClient.from_env()), MLClient.from_env(), LLMChain.from_env(), checkpointer)
 
 
-def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline) -> FastAPI:
+def build_queue(settings: Settings):
+    """The pipeline job queue, or None (run in-process) when REDIS_URL is not set."""
+    if not settings.redis_url:
+        return None
+    import redis
+    from riq_pipeline.jobqueue import JobQueue
+
+    return JobQueue(redis.Redis.from_url(settings.redis_url, decode_responses=True), "pipeline")
+
+
+def enqueue_case(queue, case_id: str) -> None:
+    """One job per case: the idempotency key makes a repeated enqueue a no-op."""
+    queue.enqueue({"case_id": case_id}, idempotency_key=f"case:{case_id}")
+
+
+def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline,
+               queue_factory=build_queue) -> FastAPI:
     settings = settings or get_settings()
     limiter = Limiter(key_func=_api_key_or_ip)
 
@@ -80,6 +98,7 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
         try:
             app.state.repo = CaseRepo(pool)
             app.state.pipeline = pipeline_factory(settings, app.state.repo, PostgresSaver(cp_pool))
+            app.state.queue = queue_factory(settings)
             yield
         finally:
             cp_pool.close()
@@ -88,6 +107,7 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
     app = FastAPI(title="ResolveIQ Gateway", version="0.1.0", lifespan=lifespan,
                   description="Complaint intake for banks, and the analyst case API. Simulated data only.")
     app.state.settings = settings
+    app.state.queue = None
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
@@ -122,6 +142,13 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
                                             redacted.text, redacted.counts, facts.model_dump())
         if not created:
             return _replay(repo, repo.find_idempotent(client, idempotency_key), digest)
+        queue = request.app.state.queue
+        if queue is not None:
+            try:
+                enqueue_case(queue, case_id)
+                return ComplaintAccepted(case_id=case_id, status="received")
+            except Exception:  # noqa: BLE001 - Redis down: don't lose the case, run it in-process
+                log.exception("enqueue failed for %s; running in-process", case_id)
         case = repo.get(case_id)
         background.add_task(pipeline_of(request).start, case_id, body.customer_id, body.txn_ref, redacted.text,
                             case["created_at"].isoformat(), facts.model_dump())
@@ -131,6 +158,12 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
         if seen["body_sha256"] != digest:
             raise HTTPException(status.HTTP_409_CONFLICT, "Idempotency-Key was already used with a different body")
         case = repo.get(seen["case_id"])
+        queue = app.state.queue
+        if case["status"] == "received" and queue is not None:
+            try:  # covers a crash between saving the case and enqueueing it; a no-op otherwise
+                enqueue_case(queue, seen["case_id"])
+            except Exception:  # noqa: BLE001
+                log.exception("re-enqueue failed for %s", seen["case_id"])
         return ComplaintAccepted(case_id=seen["case_id"], status=case["status"], duplicate_request=True)
 
     # ---------- console side ----------

@@ -49,6 +49,7 @@ class Settings:
     jwt_minutes: int = 60
     rate_complaints: str = "30/minute"
     rate_login: str = "5/minute"
+    redis_url: str | None = field(default=None, repr=False)  # set: complaints go through the Redis queue
 
 
 def app_role() -> tuple[str, str]:
@@ -59,6 +60,12 @@ def app_role() -> tuple[str, str]:
 def app_database_url(admin_url: str) -> str:
     user, password = app_role()
     return make_conninfo(admin_url, user=user, password=password)
+
+
+def database_url() -> str:
+    """The app-role URL, for processes (the worker) that don't need the API's login settings."""
+    load_repo_env()
+    return os.environ.get("APP_DATABASE_URL") or app_database_url(_required("DATABASE_URL"))
 
 
 def get_settings() -> Settings:
@@ -83,4 +90,5 @@ def get_settings() -> Settings:
         accounts=tuple(accounts), jwt_minutes=int(os.environ.get("JWT_MINUTES") or 60),
         rate_complaints=os.environ.get("RATE_LIMIT_COMPLAINTS") or "30/minute",
         rate_login=os.environ.get("RATE_LIMIT_LOGIN") or "5/minute",
+        redis_url=os.environ.get("REDIS_URL", "").strip() or None,
     )

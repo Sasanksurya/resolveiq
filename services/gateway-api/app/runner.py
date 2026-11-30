@@ -32,20 +32,45 @@ class Pipeline:
                             earlier_cases=repo.earlier_cases, record=repo.record)
         self.graph = build_graph(deps, checkpointer)
 
-    def start(self, case_id: str, customer_id: int, txn_ref: str | None, redacted_text: str,
-              created_at: str, dedup_facts: dict | None = None) -> None:
-        """Run until the graph pauses for a human. Never raises: a crash lands in needs_human."""
+    def run(self, case_id: str, customer_id: int, txn_ref: str | None, redacted_text: str,
+            created_at: str, dedup_facts: dict | None = None) -> str:
+        """Run the case until it pauses for a human. Raises on failure (the queue retries it).
+
+        Safe to call again for the same case: a run that crashed mid-way resumes from its last
+        Postgres checkpoint, and a case already paused or finished is left alone. Returns
+        'started', 'resumed' or 'already_done'."""
+        snap = self.graph.get_state(thread(case_id))
+        if snap.values and (not snap.next or "human_gate" in snap.next):
+            return "already_done"
+        if snap.next:
+            self.graph.invoke(None, thread(case_id))
+            return "resumed"
         state = {"case_id": case_id, "customer_id": customer_id, "txn_ref": txn_ref, "text": redacted_text,
                  "created_at": created_at, "needs_human_reasons": []}
         if dedup_facts:
             state["dedup_facts"] = dedup_facts
+        self.graph.invoke(state, thread(case_id))
+        return "started"
+
+    def run_case(self, case_id: str) -> str:
+        """run() with the inputs read back from the stored case (the queue carries only the id)."""
+        case = self.repo.get(case_id)
+        if case is None:
+            raise KeyError(f"case {case_id} not found")
+        return self.run(case_id, case["customer_id"], case["txn_ref"], case["redacted_text"],
+                        case["created_at"].isoformat(), case.get("dedup_facts"))
+
+    def fail_case(self, case_id: str, reason: str) -> None:
+        self.repo.record(case_id, "pipeline_failed", {"status": "needs_human", "needs_human_reasons": [reason]})
+
+    def start(self, case_id: str, customer_id: int, txn_ref: str | None, redacted_text: str,
+              created_at: str, dedup_facts: dict | None = None) -> None:
+        """In-process mode (no REDIS_URL). Never raises: a crash lands in needs_human."""
         try:
-            self.graph.invoke(state, thread(case_id))
+            self.run(case_id, customer_id, txn_ref, redacted_text, created_at, dedup_facts)
         except Exception as exc:  # noqa: BLE001 - any failure must reach a human, not vanish
             log.exception("pipeline failed for %s", case_id)
-            self.repo.record(case_id, "pipeline_failed", {
-                "status": "needs_human",
-                "needs_human_reasons": [f"pipeline error: {type(exc).__name__}"]})
+            self.fail_case(case_id, f"pipeline error: {type(exc).__name__}")
 
     def waiting(self, case_id: str) -> bool:
         return "human_gate" in self.graph.get_state(thread(case_id)).next

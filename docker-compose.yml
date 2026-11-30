@@ -68,6 +68,8 @@ services:
         condition: service_healthy
       ml-service:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       # Logs in as the app role created by `uv run python -m app.migrate`, never as admin.
       APP_DATABASE_URL: postgresql://${RIQ_APP_DB_USER:?set RIQ_APP_DB_USER in .env}:${RIQ_APP_DB_PASSWORD:?set RIQ_APP_DB_PASSWORD in .env}@db:5432/${POSTGRES_DB}
@@ -97,8 +99,73 @@ services:
       VERIFY_AS_OF_DATE: ${VERIFY_AS_OF_DATE:-}
       RATE_LIMIT_COMPLAINTS: ${RATE_LIMIT_COMPLAINTS:-30/minute}
       RATE_LIMIT_LOGIN: ${RATE_LIMIT_LOGIN:-5/minute}
+      # Stage 6: new cases go on the Redis queue and the pipeline-worker runs them.
+      REDIS_URL: redis://redis:6379/0
+      LLM_BREAKER_FAILURES: ${LLM_BREAKER_FAILURES:-3}
+      LLM_BREAKER_RESET_S: ${LLM_BREAKER_RESET_S:-60}
+      BANK_BREAKER_FAILURES: ${BANK_BREAKER_FAILURES:-3}
+      BANK_BREAKER_RESET_S: ${BANK_BREAKER_RESET_S:-30}
+      OLLAMA_ENABLED: ${OLLAMA_ENABLED:-0}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
     ports:
       - "127.0.0.1:${GATEWAY_PORT:-8000}:8000"
+
+  pipeline-worker:
+    # Same image as the gateway: runs queued cases, sends the outbox (customer emails),
+    # and emails ALERT_EMAIL when a job is dead-lettered. Kill it mid-case and the case
+    # resumes from its LangGraph checkpoint when it comes back.
+    build:
+      context: .
+      dockerfile: services/gateway-api/Dockerfile
+    container_name: resolveiq-pipeline-worker
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker"]
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mock-bank:
+        condition: service_healthy
+      ml-service:
+        condition: service_healthy
+    environment:
+      APP_DATABASE_URL: postgresql://${RIQ_APP_DB_USER}:${RIQ_APP_DB_PASSWORD}@db:5432/${POSTGRES_DB}
+      REDIS_URL: redis://redis:6379/0
+      QUEUE_MAX_ATTEMPTS: ${QUEUE_MAX_ATTEMPTS:-5}
+      QUEUE_LEASE_S: ${QUEUE_LEASE_S:-300}
+      OUTBOX_MAX_ATTEMPTS: ${OUTBOX_MAX_ATTEMPTS:-5}
+      MOCK_BANK_URL: http://mock-bank:8000
+      ML_SERVICE_URL: http://ml-service:8000
+      ML_SERVICE_TIMEOUT_S: ${ML_SERVICE_TIMEOUT_S:-30}
+      GROQ_API_KEY: ${GROQ_API_KEY:?set GROQ_API_KEY in .env}
+      GROQ_MODEL: ${GROQ_MODEL:-qwen/qwen3.8-27b}
+      GROQ_FALLBACK_MODEL: ${GROQ_FALLBACK_MODEL:-openai/gpt-oss-20b}
+      GROQ_TIMEOUT_S: ${GROQ_TIMEOUT_S:-10}
+      OLLAMA_ENABLED: ${OLLAMA_ENABLED:-0}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      LLM_BREAKER_FAILURES: ${LLM_BREAKER_FAILURES:-3}
+      LLM_BREAKER_RESET_S: ${LLM_BREAKER_RESET_S:-60}
+      BANK_BREAKER_FAILURES: ${BANK_BREAKER_FAILURES:-3}
+      BANK_BREAKER_RESET_S: ${BANK_BREAKER_RESET_S:-30}
+      CLASSIFIER_CONFIDENCE_THRESHOLD: ${CLASSIFIER_CONFIDENCE_THRESHOLD:-0.75}
+      DEDUP_WINDOW_DAYS: ${DEDUP_WINDOW_DAYS:-7}
+      DEDUP_SIM_THRESHOLD: ${DEDUP_SIM_THRESHOLD:-0.81}
+      DEDUP_HASH_KEY: ${DEDUP_HASH_KEY:-}
+      RETRIEVE_TOP_K: ${RETRIEVE_TOP_K:-3}
+      REFUND_CREDIT_DAYS: ${REFUND_CREDIT_DAYS:-1}
+      VERIFY_AS_OF_DATE: ${VERIFY_AS_OF_DATE:-}
+      # Email only (Telegram is optional and disabled). test = allowlisted addresses only.
+      NOTIFY_MODE: ${NOTIFY_MODE:-console}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_APP_PASSWORD: ${SMTP_APP_PASSWORD:-}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_FROM: ${SMTP_FROM:-}
+      ALLOWED_EMAILS: ${ALLOWED_EMAILS:-}
+      ALERT_EMAIL: ${ALERT_EMAIL:-}
 
   redis:
     # Job queue for the pipeline (Stage 6). Append-only file so queued jobs survive a restart.

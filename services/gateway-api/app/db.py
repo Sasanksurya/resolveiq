@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from riq_pipeline.dedup import CaseRef
 
+APPROVED = {"approved", "edited_and_approved"}
 STATUS_ACTIONS = {"awaiting_approval", "needs_human", "approved", "edited_and_approved", "escalated"}
 JSON_COLUMNS = {"classification", "dedup", "verified", "retrieval", "draft", "needs_human_reasons",
                 "txn_refs", "redaction_counts", "dedup_facts"}
@@ -115,6 +116,9 @@ class CaseRepo:
                 after["decision"] = {k: v for k, v in decision.items() if k != "body"} | (
                     {"body_chars": len(decision["body"])} if decision.get("body") else {})
             self._audit(conn, case_id, actor, action, {c: before.get(c) for c in audited} or None, after)
+            if changes.get("status") in APPROVED:  # same transaction as the approval: never lost
+                conn.execute("INSERT INTO riq.outbox (case_id, kind, channel) VALUES (%s, 'customer_reply', 'email') "
+                             "ON CONFLICT (case_id, kind, channel) DO NOTHING", (case_id,))
 
     @staticmethod
     def _db_value(column: str, value: Any) -> Any:
@@ -129,6 +133,13 @@ class CaseRepo:
         conn.execute("INSERT INTO riq.audit_log (case_id, actor, action, before, after) VALUES (%s,%s,%s,%s,%s)",
                      (case_id, actor, action, None if before is None else Jsonb(_jsonable(before)),
                       None if after is None else Jsonb(_jsonable(after))))
+
+    # ---------- outbox ----------
+
+    def outbox_rows(self, case_id: str) -> list[dict]:
+        with self.pool.connection() as conn:
+            return conn.execute("SELECT id, case_id, kind, channel, status, attempts, last_error, sent_at "
+                                "FROM riq.outbox WHERE case_id = %s ORDER BY id", (case_id,)).fetchall()
 
     # ---------- reads ----------
 
@@ -154,8 +165,12 @@ class CaseRepo:
     def earlier_cases(self, customer_id: int, exclude_case_id: str) -> list[CaseRef]:
         with self.pool.connection() as conn:
             rows = conn.execute("SELECT case_id, customer_id, txn_refs, created_at, embedding, dedup_facts FROM riq.cases "
-                                "WHERE customer_id = %s AND case_id <> %s ORDER BY created_at DESC LIMIT 200",
-                                (customer_id, exclude_case_id)).fetchall()
+                                "WHERE customer_id = %s AND case_id <> %s "
+                                # only cases filed before this one: with a queue, a later re-filing can
+                                # exist before this case runs, and must not make the original the "duplicate"
+                                "AND created_at < (SELECT created_at FROM riq.cases WHERE case_id = %s) "
+                                "ORDER BY created_at DESC LIMIT 200",
+                                (customer_id, exclude_case_id, exclude_case_id)).fetchall()
         return [CaseRef(case_id=r["case_id"], customer_id=r["customer_id"], txn_refs=r["txn_refs"] or [],
                         created_at=r["created_at"],
                         embedding=None if r["embedding"] is None else list(r["embedding"].to_list()),

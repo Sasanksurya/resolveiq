@@ -1,0 +1,113 @@
+"""The pipeline-worker process: runs queued cases, sends the outbox, alerts on dead letters.
+
+    uv run python -m app.worker               # run forever (Ctrl+C / SIGTERM stops after the current job)
+    uv run python -m app.worker dead          # list dead-lettered jobs
+    uv run python -m app.worker requeue <id>  # retry a dead job after fixing the cause
+
+Needs REDIS_URL and the app-role database URL (APP_DATABASE_URL, or DATABASE_URL + RIQ_APP_DB_*).
+Each job carries only a case id. A job that keeps failing is retried with backoff
+(QUEUE_MAX_ATTEMPTS, default 5), then dead-lettered: the case goes to needs_human and
+ALERT_EMAIL gets an email. A worker killed mid-case loses its lease; the job is reclaimed
+and the case resumes from its LangGraph checkpoint.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import signal
+import sys
+from dataclasses import dataclass
+
+from riq_pipeline.jobqueue import Job, JobQueue, Worker
+
+from app.db import CaseRepo
+from app.notify import Alerter, OutboxSender, alert_address, dead_job_handler
+
+log = logging.getLogger("riq.worker")
+
+
+@dataclass
+class Runtime:
+    queue: JobQueue
+    worker: Worker
+    outbox: OutboxSender
+    pipeline: object
+
+
+def make_handler(pipeline):
+    def handle(job: Job) -> None:
+        outcome = pipeline.run_case(job.payload["case_id"])
+        log.info(json.dumps({"event": "job_done", "job": job.id, "case_id": job.payload["case_id"],
+                             "outcome": outcome}))
+    return handle
+
+
+def build_runtime(repo: CaseRepo, pipeline, queue: JobQueue, notifier, contact_of) -> Runtime:
+    alerter = Alerter(notifier, alert_address())
+    queue.on_dead = dead_job_handler(pipeline, alerter, queue.max_attempts)
+    return Runtime(queue, Worker(queue, make_handler(pipeline)),
+                   OutboxSender(repo, notifier, contact_of, alerter), pipeline)
+
+
+def tick(rt: Runtime, block_s: float = 2.0) -> str | None:
+    """One loop step: at most one pipeline job, then any due outbox rows."""
+    outcome = rt.worker.run_once(block_s)
+    try:
+        rt.outbox.run_once()
+    except Exception:  # noqa: BLE001 - a DB blip in the outbox must not stop case processing
+        log.exception("outbox pass failed")
+    return outcome
+
+
+def main(argv: list[str] | None = None) -> None:
+    from langgraph.checkpoint.postgres import PostgresSaver
+    from riq_notify.notifier import Notifier
+    from riq_pipeline.bank_client import BankClient
+    from riq_pipeline.reliability import RetryingBank
+
+    from app.config import database_url, load_repo_env
+    from app.db import make_checkpointer_pool, make_pool
+    from app.main import build_pipeline
+
+    argv = sys.argv[1:] if argv is None else argv
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    load_repo_env()
+    queue = JobQueue.from_env()
+    if argv[:1] == ["dead"]:
+        print(json.dumps(queue.dead_jobs(), indent=2))
+        return
+    if argv[:1] == ["requeue"] and len(argv) == 2:
+        print("requeued" if queue.requeue_dead(argv[1]) else "not on the dead list")
+        return
+    if argv:
+        raise SystemExit(__doc__)
+
+    url = database_url()
+    pool, cp_pool = make_pool(url), make_checkpointer_pool(url)
+    pool.open(wait=True, timeout=30)
+    cp_pool.open(wait=True, timeout=30)
+    repo = CaseRepo(pool)
+    pipeline = build_pipeline(None, repo, PostgresSaver(cp_pool))
+    contacts = RetryingBank(BankClient.from_env())
+    rt = build_runtime(repo, pipeline, queue, Notifier.from_env(), contacts.get_contact)
+
+    stopping = {"now": False}
+
+    def stop(*_):
+        stopping["now"] = True
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    log.info(json.dumps({"event": "worker_started", "queue": queue.stats()}))
+    try:
+        while not stopping["now"]:
+            tick(rt)
+    finally:
+        cp_pool.close()
+        pool.close()
+        log.info(json.dumps({"event": "worker_stopped"}))
+
+
+if __name__ == "__main__":
+    main()
