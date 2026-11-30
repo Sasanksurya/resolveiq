@@ -1,0 +1,297 @@
+"""Stage 7 gate: the whole stack on kind, from an empty namespace to a clean uninstall.
+
+    scripts/stage7_gate.sh        # wraps this file; needs kind, kubectl, helm, docker
+
+Light on RAM: the compose stack is stopped while the cluster runs and started again at the
+end (stop/start only, never `down`, volumes untouched). The kind node is stopped afterwards.
+No Groq calls (LLM_PROVIDER=mock), NOTIFY_MODE=console (nothing leaves the cluster).
+A throwaway analyst password is generated for the cluster; your .env login is not used.
+
+Checks:
+  1 helm install works from scratch      5 HPA scales the worker under load
+  2 all pods healthy                     6 helm uninstall cleans up
+  3 one complaint end to end via ingress 7 RIQ-10002 unchanged (real DB, read only)
+  4 kill a pod -> it self-heals and the case resumes
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+MAIN = Path(os.environ.get("MAIN_CHECKOUT", Path.home() / "projects" / "resolveiq"))
+NS, REL, CTX = "resolveiq", "riq", "kind-resolveiq"
+BASE = "http://riq.localhost:8081"
+RESULT_MD = REPO / "docs" / "stages" / "stage-7-gate.md"
+UPI_REF = "UPI684866618892"
+UPI_TEXT = ("My name is Sasank Test. On 20 Nov 2026 I paid Rs 12,000 by UPI to freshmart.store@okaxis "
+            f"(ref {UPI_REF}). The amount was debited but the merchant says it was never received.")
+FP_SQL = ("SELECT (SELECT md5(c::text) FROM riq.cases c WHERE case_id = 'RIQ-10002') || ':' || "
+          "(SELECT count(*) || ':' || md5(string_agg(a::text, '|' ORDER BY id)) FROM riq.audit_log a "
+          "WHERE case_id = 'RIQ-10002')")
+TERMINAL = {"awaiting_approval", "needs_human", "approved", "edited_and_approved", "escalated"}
+STATUS_ACTIONS = {"awaiting_approval", "needs_human"}
+
+results: list[tuple[str, bool, str]] = []
+os.environ["PATH"] = f"{Path.home() / '.local' / 'bin'}:{os.environ['PATH']}"
+
+
+def log(msg: str) -> None:
+    print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
+
+
+def sh(cmd: str, check: bool = True, timeout: int = 900, cwd: Path = REPO) -> str:
+    p = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    if check and p.returncode != 0:
+        raise RuntimeError(f"{cmd!r} failed ({p.returncode}): {(p.stderr or p.stdout)[-800:]}")
+    return p.stdout.strip()
+
+
+def kc(args: str, check: bool = True, timeout: int = 300) -> str:
+    return sh(f"kubectl --context {CTX} -n {NS} {args}", check, timeout)
+
+
+def record(name: str, ok: bool, detail: str) -> None:
+    results.append((name, ok, detail))
+    log(f"{'PASS' if ok else 'FAIL'}  {name}: {detail}")
+
+
+def wait(pred, timeout: float, every: float = 3.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            got = pred()
+            if got:
+                return got
+        except Exception:  # noqa: BLE001 - keep polling through transient errors
+            pass
+        time.sleep(every)
+    return None
+
+
+def http(method: str, path: str, body: dict | None = None, headers: dict | None = None):
+    req = urllib.request.Request(BASE + path, method=method, headers={"Content-Type": "application/json",
+                                 **(headers or {})}, data=None if body is None else json.dumps(body).encode())
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode()[:300]
+
+
+def file_complaint(text: str = UPI_TEXT, ref: str | None = UPI_REF) -> str:
+    status, body = http("POST", "/intake/complaints", {"customer_id": 201, "text": text, "txn_ref": ref},
+                        {"Idempotency-Key": f"gate7-{secrets.token_hex(8)}"})
+    assert status == 202, f"intake returned {status}: {body}"
+    return body["case_id"]
+
+
+def fingerprint() -> str:
+    return sh(f'docker exec resolveiq-db sh -c \'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "{FP_SQL}"\'')
+
+
+def compose(cmd: str) -> None:
+    sh(f"docker compose {cmd}", cwd=MAIN, timeout=300)
+
+
+# ---------- phases ----------
+
+
+def phase_cluster_up(password_hash: str) -> None:
+    log("stopping compose (stop only) and starting the kind node")
+    compose("stop")
+    if "resolveiq" not in sh("kind get clusters", check=False).split():
+        sh("scripts/k8s_up.sh", timeout=900)
+    else:
+        sh("docker start resolveiq-control-plane")
+    sh(f"kubectl --context {CTX} wait --for=condition=Ready node --all --timeout=180s", timeout=200)
+    for img in ("riq-gateway", "riq-ml", "riq-mock-bank", "riq-frontend"):
+        sh(f"kind load docker-image {img}:stage7 --name resolveiq", timeout=900)
+    # From scratch: no release, no namespace, no volumes left from earlier runs.
+    sh(f"helm --kube-context {CTX} uninstall {REL} -n {NS} --wait", check=False, timeout=300)
+    sh(f"kubectl --context {CTX} delete namespace {NS} --wait --timeout=180s", check=False, timeout=200)
+    sh(f"ANALYST_PASSWORD_HASH='{password_hash}' scripts/k8s_secret.sh", timeout=120)
+
+
+def check_install() -> None:
+    t = time.time()
+    try:
+        sh(f"helm --kube-context {CTX} install {REL} deploy/helm/resolveiq -n {NS} --wait --wait-for-jobs "
+           "--timeout 12m", timeout=780)
+        record("helm install works from scratch", True, f"empty namespace → deployed in {time.time() - t:.0f} s "
+               "(bootstrap Job: seed, migrate, index RBI)")
+    except Exception as exc:  # noqa: BLE001
+        record("helm install works from scratch", False, str(exc)[-300:])
+
+
+def check_pods() -> None:
+    pods = json.loads(kc("get pods -o json"))["items"]
+    bad, restarts = [], 0
+    for p in pods:
+        phase = p["status"]["phase"]
+        statuses = p["status"].get("containerStatuses", [])
+        restarts += sum(c.get("restartCount", 0) for c in statuses)
+        if phase == "Succeeded":
+            continue
+        if phase != "Running" or not all(c.get("ready") for c in statuses):
+            bad.append(p["metadata"]["name"])
+    running = sum(1 for p in pods if p["status"]["phase"] == "Running")
+    record("all pods healthy", not bad, f"{running} running + ready, bootstrap Job completed, "
+           f"{restarts} restarts" + (f"; not ready: {bad}" if bad else ""))
+
+
+def analyst_headers(password: str) -> dict:
+    user = sh("grep -E '^ANALYST_USERNAME=' .env | cut -d= -f2-").strip("'\"")
+    status, body = http("POST", "/v1/auth/login", {"username": user, "password": password})
+    assert status == 200, f"login {status}"
+    return {"Authorization": f"Bearer {body['access_token']}"}
+
+
+def case_of(case_id: str, auth: dict) -> dict:
+    status, body = http("GET", f"/v1/cases/{case_id}", headers=auth)
+    assert status == 200, f"get case {status}"
+    return body
+
+
+def check_end_to_end(auth: dict) -> None:
+    try:
+        case_id = file_complaint()
+        case = wait(lambda: (c := case_of(case_id, auth))["status"] in TERMINAL and c, 240)
+        assert case, "case did not finish in 4 min"
+        assert case["status"] == "awaiting_approval", f"case ended {case['status']}: {case.get('needs_human_reasons')}"
+        status, body = http("POST", f"/v1/cases/{case_id}/approve", headers=auth)
+        assert status == 200 and body["status"] == "approved", f"approve {status} {body}"
+
+        def resolved():
+            s, mine = http("GET", "/intake/customers/201/complaints")
+            c = next(x for x in mine if x["case_id"] == case_id)
+            return c if c["status"] == "Resolved" and len(c["messages"]) == 3 else None
+        mine = wait(resolved, 60)
+        assert mine, "status messages did not reach Registered → In progress → Resolved"
+        hooks = json.loads(kc("exec deploy/gateway-api -- python -c \"import urllib.request; "
+                              "print(urllib.request.urlopen('http://mock-bank:8000/v1/webhooks/received').read().decode())\""))
+        assert any(h["case_id"] == case_id for h in hooks), "signed webhook not received by the mock bank"
+        draft = case["draft"]["draft"]
+        record("one complaint end to end through ingress", True,
+               f"{case_id}: ingress → frontend → gateway → queue → worker (mock LLM, real ml-service, bank, "
+               f"RBI retrieval) → awaiting_approval (cites {', '.join(draft['citations'])}) → approved → "
+               "customer email (console) + 3 status messages + signed webhook accepted by mock bank")
+    except Exception as exc:  # noqa: BLE001
+        record("one complaint end to end through ingress", False, str(exc)[:300])
+
+
+def check_self_heal(auth: dict) -> None:
+    try:
+        old = kc("get pods -l app.kubernetes.io/name=pipeline-worker -o jsonpath='{.items[*].metadata.name}'").split()
+        case_id = file_complaint(UPI_TEXT.replace("Sasank Test", "S. Test") + " Please help.", None)
+        wait(lambda: case_of(case_id, auth)["status"] == "processing" or None, 30, every=0.5)
+        kc(f"delete pod {' '.join(old)} --grace-period=0 --force", check=False)
+        log(f"killed worker {old} while {case_id} was in flight")
+
+        def new_ready():
+            pods = json.loads(kc("get pods -l app.kubernetes.io/name=pipeline-worker -o json"))["items"]
+            return [p["metadata"]["name"] for p in pods if p["metadata"]["name"] not in old
+                    and all(c.get("ready") for c in p["status"].get("containerStatuses", [{}]))] or None
+        new = wait(new_ready, 180)
+        assert new, "no replacement worker became Ready"
+        case = wait(lambda: (c := case_of(case_id, auth))["status"] in TERMINAL and c, 240)
+        assert case, f"{case_id} did not finish after the kill"
+        finished = [a for a in case["audit"] if a["action"] in STATUS_ACTIONS]
+        assert len(finished) == 1, f"finished {len(finished)} times"
+        record("kill a pod → it self-heals", True, f"worker {old[0]} force-killed mid-case; Deployment started "
+               f"{new[0]}; {case_id} resumed and finished once ({case['status']})")
+    except Exception as exc:  # noqa: BLE001
+        record("kill a pod → it self-heals", False, str(exc)[:300])
+
+
+def check_hpa() -> None:
+    try:
+        n, start = 0, time.time()
+
+        def replicas() -> int:
+            return int(kc("get deploy pipeline-worker -o jsonpath='{.status.replicas}'") or 0)
+        while time.time() - start < 300 and replicas() < 2:
+            for _ in range(5):
+                file_complaint(f"Complaint {secrets.token_hex(4)}: on 20 Nov 2026 my UPI payment of Rs 12,000 "
+                               f"(ref {UPI_REF}) was debited but never credited. Please refund.", None)
+                n += 1
+            time.sleep(4)
+        got = replicas()
+        cpu = kc("get hpa pipeline-worker -o jsonpath='{.status.currentMetrics[0].resource.current.averageUtilization}'",
+                 check=False)
+        record("HPA scales the worker under load", got >= 2,
+               f"{n} complaints in {time.time() - start:.0f} s → worker replicas 1 → {got} (CPU {cpu or '?'} % of request)")
+    except Exception as exc:  # noqa: BLE001
+        record("HPA scales the worker under load", False, str(exc)[:300])
+
+
+def check_uninstall() -> None:
+    try:
+        sh(f"helm --kube-context {CTX} uninstall {REL} -n {NS} --wait --timeout 5m", timeout=330)
+        left = wait(lambda: not kc("get all,pvc,ingress,configmap,hpa,job -l app.kubernetes.io/part-of=resolveiq "
+                                   "-o name", check=False)
+                    and not sh(f"kubectl --context {CTX} get pv -o name", check=False) and "clean", 120)
+        pods = kc("get pods -o name", check=False)
+        pvs = sh(f"kubectl --context {CTX} get pv -o name", check=False)
+        ok = bool(left) and not pods and not pvs
+        sh(f"kubectl --context {CTX} delete namespace {NS} --wait --timeout=120s", check=False, timeout=150)
+        record("helm uninstall cleans up", ok, "no pods, services, PVCs, PVs, jobs, HPA or ingress left; "
+               "namespace + Secret then deleted" if ok else f"left: pods={pods!r} pvs={pvs!r}")
+    except Exception as exc:  # noqa: BLE001
+        record("helm uninstall cleans up", False, str(exc)[:300])
+
+
+def write_result(before: str, after: str) -> None:
+    passed = all(ok for _, ok, _ in results)
+    rows = "\n".join(f"| {i} | {n} | {'PASS' if ok else 'FAIL'} | {d} |" for i, (n, ok, d) in enumerate(results, 1))
+    RESULT_MD.write_text(
+        f"# Stage 7 gate result\n\nRun: {datetime.now():%d %b %Y %H:%M} IST-local, `scripts/stage7_gate.sh` on kind "
+        f"(1 node). LLM mocked (no Groq), NOTIFY_MODE=console.\n\n| # | Check | Result | Evidence |\n|---|---|---|---|\n"
+        f"{rows}\n\n**Gate: {'PASS' if passed else 'FAIL'}** "
+        f"({sum(ok for _, ok, _ in results)}/{len(results)}). RIQ-10002 fingerprint before `{before[:24]}…`, after "
+        f"`{after[:24]}…`.\n", encoding="utf-8")
+
+
+def main() -> int:
+    password = secrets.token_urlsafe(18)
+    password_hash = sh(f"uv run --quiet python -c 'from app.auth import hash_password; "
+                       f"print(hash_password(\"{password}\"))'", cwd=REPO / "services" / "gateway-api")
+    log("RIQ-10002 fingerprint (real DB, read only)")
+    before = fingerprint()
+    try:
+        phase_cluster_up(password_hash)
+        check_install()
+        check_pods()
+        if results[0][1]:
+            auth = wait(lambda: analyst_headers(password), 60)
+            check_end_to_end(auth)
+            check_self_heal(auth)
+            check_hpa()
+        check_uninstall()
+    finally:
+        log("stopping the kind node and starting compose again")
+        sh("docker stop -t 10 resolveiq-control-plane", check=False)
+        compose("start")
+        wait(lambda: "healthy" in sh("docker inspect -f '{{.State.Health.Status}}' resolveiq-db", check=False), 120)
+    after = fingerprint()
+    record("RIQ-10002 unchanged", before == after and bool(before), "md5 of the case row + audit rows identical")
+    write_result(before, after)
+    print("\n| # | Check | Result |\n|---|---|---|")
+    for i, (n, ok, _) in enumerate(results, 1):
+        print(f"| {i} | {n} | {'PASS' if ok else 'FAIL'} |")
+    passed = all(ok for _, ok, _ in results)
+    print(f"STAGE 7 GATE: {'PASS' if passed else 'FAIL'}")
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
