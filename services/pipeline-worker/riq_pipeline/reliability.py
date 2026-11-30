@@ -10,7 +10,7 @@ and wrappers that apply them to the LLM chain and the bank client.
   that are safe to abandon (reads), and prefer a client-level timeout.
 * BreakerLLM: one model in the LLM chain behind a breaker, so a dead provider is
   skipped in microseconds instead of costing two timeouts per complaint.
-* RetryingBank: the read-only bank client, retried on BankUnavailable only.
+* RetryingBank: the read-only bank client, retried on BankUnavailable only, behind a breaker.
 
 Everything takes its clock / sleep / random source as arguments so tests run
 instantly and deterministically.
@@ -185,28 +185,53 @@ class BreakerLLM:
 # ---------- applied to the bank client ----------
 
 
-class RetryingBank:
-    """The bank client with retries on temporary errors (BankUnavailable) only.
+def bank_breaker_settings() -> tuple[int, float]:
+    return (int(os.environ.get("BANK_BREAKER_FAILURES") or 3),
+            float(os.environ.get("BANK_BREAKER_RESET_S") or 30))
 
-    BankNotFound and BankBadResponse are real answers and are never retried.
+
+class RetryingBank:
+    """The bank client with retries on temporary errors (BankUnavailable) only, behind a circuit breaker.
+
+    BankNotFound and BankBadResponse are real answers and are never retried (and count as the
+    bank being up). A call that still fails after its retries counts as one breaker failure; after
+    BANK_BREAKER_FAILURES such calls in a row the bank is skipped (BankUnavailable at once) for
+    BANK_BREAKER_RESET_S seconds, so a dead bank costs microseconds per case, not seconds of retries.
     """
 
     def __init__(self, client, policy: RetryPolicy = RetryPolicy(),
-                 sleep: Callable[[float], None] = time.sleep) -> None:
+                 sleep: Callable[[float], None] = time.sleep, breaker: CircuitBreaker | None = None) -> None:
         from riq_pipeline.bank_client import BankUnavailable
 
         self.client, self.policy, self.sleep = client, policy, sleep
+        self._unavailable = BankUnavailable
         self._retry_on = (BankUnavailable,)
+        self.breaker = breaker or CircuitBreaker("bank", *bank_breaker_settings())
 
     def _call[T](self, what: str, fn: Callable[[], T]) -> T:
         def note(attempt: int, exc: BaseException, wait: float) -> None:
             log.warning(json.dumps({"event": "bank_retry", "call": what, "attempt": attempt,
                                     "wait_s": round(wait, 2), "error": str(exc)[:200]}))
 
-        return retry(fn, self.policy, self._retry_on, self.sleep, on_retry=note)
+        if not self.breaker.allow():
+            log.warning(json.dumps({"event": "bank_skipped_circuit_open", "call": what}))
+            raise self._unavailable(f"bank skipped: circuit open after repeated failures ({what})")
+        try:
+            result = retry(fn, self.policy, self._retry_on, self.sleep, on_retry=note)
+        except self._unavailable:
+            self.breaker.record_failure()
+            raise
+        except Exception:
+            self.breaker.record_success()  # a real answer (not found, bad request): the bank is up
+            raise
+        self.breaker.record_success()
+        return result
 
     def get_customer(self, customer_id: int):
         return self._call("get_customer", lambda: self.client.get_customer(customer_id))
+
+    def get_contact(self, customer_id: int) -> str | None:
+        return self._call("get_contact", lambda: self.client.get_contact(customer_id))
 
     def get_transaction(self, txn_ref: str):
         return self._call("get_transaction", lambda: self.client.get_transaction(txn_ref))

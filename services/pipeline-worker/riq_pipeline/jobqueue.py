@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -50,8 +51,10 @@ class Job:
 class JobQueue:
     def __init__(self, redis, name: str = "pipeline", max_attempts: int | None = None,
                  lease_s: int | None = None, retry: RetryPolicy | None = None,
-                 clock: Callable[[], float] = time.time) -> None:
+                 clock: Callable[[], float] = time.time,
+                 on_dead: Callable[[str, dict, str], None] | None = None) -> None:
         self.r = redis
+        self.on_dead = on_dead  # (job_id, payload, last_error), e.g. email an operator
         self.p = f"riq:q:{name}"
         self.max_attempts = max_attempts or int(os.environ.get("QUEUE_MAX_ATTEMPTS") or DEFAULT_MAX_ATTEMPTS)
         self.lease_s = lease_s or int(os.environ.get("QUEUE_LEASE_S") or DEFAULT_LEASE_S)
@@ -59,13 +62,13 @@ class JobQueue:
         self.clock = clock
 
     @classmethod
-    def from_env(cls, name: str = "pipeline") -> JobQueue:
+    def from_env(cls, name: str = "pipeline", **kwargs) -> JobQueue:
         import redis
 
         url = os.environ.get("REDIS_URL", "").strip()
         if not url:
             raise RuntimeError("REDIS_URL is not set (see .env.example)")
-        return cls(redis.Redis.from_url(url, decode_responses=True), name)
+        return cls(redis.Redis.from_url(url, decode_responses=True), name, **kwargs)
 
     # ---------- keys ----------
 
@@ -152,6 +155,12 @@ class JobQueue:
             self.r.hset(self._k("job", job_id), mapping={"state": "dead", "died_at": self.clock()})
             self.r.lpush(self._k("dead"), job_id)
             log.error(json.dumps({"event": "job_dead", "job": job_id, "attempts": attempts}))
+            if self.on_dead:
+                data = self.r.hgetall(self._k("job", job_id))
+                try:
+                    self.on_dead(job_id, json.loads(data.get("payload", "{}")), data.get("last_error", ""))
+                except Exception:  # noqa: BLE001 - an alert failure must not lose the dead job
+                    log.exception("on_dead hook failed for job %s", job_id)
             return "dead"
         wait = self.retry.delay(attempts)
         self.r.hset(self._k("job", job_id), "state", "delayed")
@@ -189,8 +198,25 @@ class JobQueue:
 class Worker:
     """Runs a handler for each job. A job that already finished is acknowledged and skipped."""
 
-    def __init__(self, queue: JobQueue, handler: Callable[[Job], None]) -> None:
+    def __init__(self, queue: JobQueue, handler: Callable[[Job], None], heartbeat_s: float | None = None) -> None:
         self.queue, self.handler = queue, handler
+        # Renew the lease while the handler runs, so a slow but live job is never reclaimed.
+        self.heartbeat_s = heartbeat_s if heartbeat_s is not None else max(1.0, queue.lease_s / 3)
+
+    def _run_with_heartbeat(self, job: Job) -> None:
+        stop = threading.Event()
+
+        def beat() -> None:
+            while not stop.wait(self.heartbeat_s):
+                self.queue.extend_lease(job)
+
+        t = threading.Thread(target=beat, name=f"lease-{job.id[:8]}", daemon=True)
+        t.start()
+        try:
+            self.handler(job)
+        finally:
+            stop.set()
+            t.join(timeout=1)
 
     def run_once(self, block_s: float = 0) -> str | None:
         """Process at most one job. Returns 'done', 'skipped', 'retry', 'dead' or None (queue empty)."""
@@ -202,7 +228,7 @@ class Worker:
             log.info(json.dumps({"event": "job_skipped_already_done", "job": job.id}))
             return "skipped"
         try:
-            self.handler(job)
+            self._run_with_heartbeat(job)
         except Exception as exc:  # noqa: BLE001 - every failure is recorded, retried or dead-lettered
             return self.queue.fail(job, f"{type(exc).__name__}: {exc}")
         self.queue.ack(job)

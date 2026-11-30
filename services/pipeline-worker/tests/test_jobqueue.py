@@ -123,3 +123,40 @@ def test_real_redis_round_trip() -> None:
     assert q.is_done(job_id) and q.enqueue({"case_id": "RIQ-IT"}, idempotency_key="RIQ-IT") == (job_id, False)
     for key in r.scan_iter(f"{q.p}:*"):
         r.delete(key)
+
+
+def test_dead_letter_calls_the_alert_hook_once(clock) -> None:
+    dead: list[tuple] = []
+    q = JobQueue(fakeredis.FakeRedis(decode_responses=True), "alert", max_attempts=2, lease_s=60,
+                 retry=RetryPolicy(attempts=2, base_delay_s=1, max_delay_s=1, jitter=False), clock=clock,
+                 on_dead=lambda job_id, payload, error: dead.append((job_id, payload, error)))
+    job_id, _ = q.enqueue({"case_id": "RIQ-9"})
+    worker = Worker(q, lambda job: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert worker.run_once() == "retry"
+    clock.t += 5
+    assert worker.run_once() == "dead"
+    assert dead == [(job_id, {"case_id": "RIQ-9"}, "RuntimeError: boom")]
+
+
+def test_a_failing_alert_hook_does_not_lose_the_dead_job(clock) -> None:
+    def broken(*_):
+        raise OSError("smtp down")
+
+    q = JobQueue(fakeredis.FakeRedis(decode_responses=True), "alert2", max_attempts=1, lease_s=60,
+                 clock=clock, on_dead=broken)
+    q.enqueue({"case_id": "RIQ-10"})
+    assert Worker(q, lambda job: 1 / 0).run_once() == "dead"
+    assert q.stats()["dead"] == 1
+
+
+def test_heartbeat_renews_the_lease_while_a_slow_job_runs(clock) -> None:
+    import time as _time
+
+    r = fakeredis.FakeRedis(decode_responses=True)
+    q = JobQueue(r, "hb", max_attempts=3, lease_s=60, clock=clock)
+    q.enqueue({"case_id": "RIQ-11"})
+    renewals = []
+    real_extend = q.extend_lease
+    q.extend_lease = lambda job: (renewals.append(job.id), real_extend(job))
+    Worker(q, lambda job: _time.sleep(0.35), heartbeat_s=0.1).run_once()
+    assert len(renewals) >= 2

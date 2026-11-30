@@ -201,3 +201,29 @@ def test_bank_is_retried_on_unavailable_only() -> None:
 def test_bank_transaction_pages_restart_cleanly_after_a_failure() -> None:
     bank = RetryingBank(FlakyBank(1), RetryPolicy(attempts=2), sleep=lambda _: None)
     assert list(bank.iter_transactions(1)) == [1, 2, 3]
+
+
+def test_bank_breaker_opens_after_repeated_outages_and_skips_the_bank() -> None:
+    clock = Clock()
+    down = FlakyBank(10**6)
+    bank = RetryingBank(down, RetryPolicy(attempts=2), sleep=lambda _: None,
+                        breaker=CircuitBreaker("bank", failure_threshold=2, reset_after_s=30, clock=clock))
+    for _ in range(2):
+        with pytest.raises(BankUnavailable):
+            bank.get_customer(7)
+    assert down.calls == 4 and bank.breaker.state == "open"       # 2 calls x 2 tries each
+    with pytest.raises(BankUnavailable, match="circuit open"):
+        bank.get_customer(7)
+    assert down.calls == 4                                        # skipped: no call reached the bank
+    clock.t += 30                                                 # half-open: one trial call
+    down.failures = 0
+    assert bank.get_customer(7) == {"id": 7} and bank.breaker.state == "closed"
+
+
+def test_bank_not_found_counts_as_the_bank_being_up() -> None:
+    bank = RetryingBank(FlakyBank(10**6, BankNotFound), sleep=lambda _: None,
+                        breaker=CircuitBreaker("bank", failure_threshold=1))
+    for _ in range(3):
+        with pytest.raises(BankNotFound):
+            bank.get_customer(7)
+    assert bank.breaker.state == "closed"
