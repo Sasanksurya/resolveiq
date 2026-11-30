@@ -198,24 +198,29 @@ def check_end_to_end(auth: dict) -> None:
 
 
 def check_self_heal(auth: dict) -> None:
-    """Kill every worker pod while the case's job is reserved (in the queue's processing list),
-    then require: a replacement pod created after the kill, the job reclaimed when its lease
-    expires (QUEUE_LEASE_S=60), and the case finished exactly once."""
+    """Put a small backlog on the queue so the worker is busy, then force-kill every worker pod
+    while a job is reserved (in the queue's processing list). Require: a replacement pod
+    created after the kill, the reserved job reclaimed after its lease (QUEUE_LEASE_S=60) and
+    its case finished exactly once, and the whole backlog finished."""
     name = "kill a pod → it self-heals"
-    processing = "riq:q:pipeline:processing"
+    q = "riq:q:pipeline"
     try:
         old = kc("get pods -l app.kubernetes.io/name=pipeline-worker -o jsonpath='{.items[*].metadata.name}'").split()
-        case_id = file_complaint(UPI_TEXT.replace("Sasank Test", "S. Test") + " Please help.", None)
-        # Block inside the redis pod until a worker has reserved the job, then kill at once.
-        kc(f"exec deploy/redis -- sh -c 'for i in $(seq 600); do [ \"$(redis-cli LLEN {processing})\" -gt 0 ] "
-           "&& exit 0; sleep 0.05; done; exit 1'", timeout=60)
+        backlog = [file_complaint(f"Complaint {i} ({secrets.token_hex(3)}): on 20 Nov 2026 my UPI payment of "
+                                  f"Rs {1000 + i * 37:,} to shop{i}@okhdfc was debited but never credited.", None)
+                   for i in range(6)]
+        # Block inside the redis pod until a job is reserved, print its id, then kill at once.
+        job_id = kc(f"exec deploy/redis -- sh -c 'for i in $(seq 1200); do j=$(redis-cli LINDEX {q}:processing 0); "
+                    "[ -n \"$j\" ] && echo $j && exit 0; sleep 0.05; done; exit 1'", timeout=90)
         killed_at = time.time()
         kc(f"delete pod {' '.join(old)} --grace-period=0 --force --wait=false", check=False)
-        in_flight = int(kc(f"exec deploy/redis -- redis-cli LLEN {processing}"))
+        payload = json.loads(kc(f"exec deploy/redis -- redis-cli HGET {q}:job:{job_id} payload"))
+        case_id = payload["case_id"]
+        reserved = job_id in kc(f"exec deploy/redis -- redis-cli LRANGE {q}:processing 0 -1").split()
         status_at_kill = case_of(case_id, auth)["status"]
-        log(f"killed {old} at {status_at_kill!r}, {in_flight} job(s) still reserved")
-        assert in_flight > 0 and status_at_kill not in TERMINAL, (
-            f"kill landed after the case finished ({status_at_kill}); rerun the gate")
+        log(f"killed {old} while job {job_id} ({case_id}, {status_at_kill!r}) was reserved: {reserved}")
+        assert reserved and status_at_kill not in TERMINAL, (
+            f"kill landed after {case_id} finished ({status_at_kill}); rerun the gate")
 
         def new_ready():
             pods = json.loads(kc("get pods -l app.kubernetes.io/name=pipeline-worker -o json"))["items"]
@@ -226,14 +231,16 @@ def check_self_heal(auth: dict) -> None:
                     and all(c.get("ready") for c in p["status"]["containerStatuses"])] or None
         new = wait(new_ready, 240)
         assert new, "no replacement worker became Ready"
-        case = wait(lambda: (c := case_of(case_id, auth))["status"] in TERMINAL and c, 300)
-        assert case, f"{case_id} did not finish after the kill"
+        done = wait(lambda: all(case_of(c, auth)["status"] in TERMINAL for c in backlog) or None, 420, every=5)
+        assert done, "the backlog did not finish after the kill"
         took = time.time() - killed_at
+        case = case_of(case_id, auth)
         finished = [a for a in case["audit"] if a["action"] in STATUS_ACTIONS]
-        assert len(finished) == 1, f"finished {len(finished)} times"
-        record(name, True, f"{len(old)} worker pod(s) force-killed while {case_id}'s job was reserved "
-               f"(case still {status_at_kill!r}); replacement {new[0]} created and Ready; job reclaimed after "
-               f"its lease and the case finished once ({case['status']}) {took:.0f} s after the kill")
+        assert len(finished) == 1, f"{case_id} finished {len(finished)} times"
+        record(name, True, f"{len(old)} worker pod(s) force-killed while job {job_id[:8]}… ({case_id}, "
+               f"status {status_at_kill!r}) was reserved; replacement {new[0]} created and Ready; the job was "
+               f"reclaimed after its lease, {case_id} finished once ({case['status']}), and all "
+               f"{len(backlog)} backlog cases finished {took:.0f} s after the kill")
     except Exception as exc:  # noqa: BLE001
         record(name, False, str(exc)[:300])
 
