@@ -10,6 +10,7 @@ spec:
   template:
     metadata:
       labels: {{- include "riq.selector" "ml-service" | nindent 8 }}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8000", prometheus.io/path: /metrics}
     spec:
       {{- include "riq.podSecurity" . | nindent 6 }}
       containers:

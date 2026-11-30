@@ -14,6 +14,7 @@ spec:
   template:
     metadata:
       labels: {{- include "riq.selector" "pipeline-worker" | nindent 8 }}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "9101", prometheus.io/path: /metrics}
     spec:
       {{- include "riq.podSecurity" . | nindent 6 }}
       terminationGracePeriodSeconds: 60   # SIGTERM: finish the current case, then exit
@@ -22,6 +23,7 @@ spec:
           image: {{ include "riq.image" (list "riq-gateway" .) }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
           command: ["python", "-m", "app.worker"]
+          ports: [{containerPort: 9101, name: metrics}]
           {{- include "riq.appEnv" . | nindent 10 }}
             - {name: WORKER_OUTBOX, value: "0"}
           {{- include "riq.heartbeatProbes" . | nindent 10 }}

@@ -245,6 +245,31 @@ services:
       - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     mem_limit: 256m
 
+  # ---------- Stage 9: nightly backup (off by default) ----------
+  #   docker compose --profile backup up -d db-backup
+  # Dumps once a day in hour BACKUP_HOUR_UTC (20 = 01:30-02:30 IST) and keeps
+  # BACKUP_RETENTION_DAYS days in BACKUP_DIR. Test a restore with scripts/restore_drill.sh.
+  db-backup:
+    image: pgvector/pgvector:pg17      # same image as db: pg_dump matches the server
+    profiles: [backup]
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["sh", "/scripts/nightly.sh"]
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+      BACKUP_DIR: /backups
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-7}
+      BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-20}
+    volumes:
+      - ./scripts/backup:/scripts:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+    mem_limit: 128m
+
 volumes:
   pgdata:
   hf-cache:

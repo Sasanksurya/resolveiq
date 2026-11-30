@@ -16,6 +16,7 @@ for k in BANK_API_KEY JWT_SECRET ANALYST_USERNAME ANALYST_PASSWORD_HASH TEST_CUS
   [ -n "$(get $k)" ] || { echo "$k is empty in .env" >&2; exit 1; }
 done
 dedup=$(get DEDUP_HASH_KEY); [ -n "$dedup" ] || dedup=$(gen)
+alert_token=$(get ALERT_WEBHOOK_TOKEN); [ -n "$alert_token" ] || alert_token=$(gen)
 
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n "$NS" create secret generic resolveiq-secrets --dry-run=client -o yaml \
@@ -30,5 +31,6 @@ kubectl -n "$NS" create secret generic resolveiq-secrets --dry-run=client -o yam
   --from-literal=RIQ_APP_DB_PASSWORD="$(keep RIQ_APP_DB_PASSWORD)" \
   --from-literal=MOCK_BANK_DB_PASSWORD="$(keep MOCK_BANK_DB_PASSWORD)" \
   --from-literal=WEBHOOK_SECRET="$(keep WEBHOOK_SECRET)" \
+  --from-literal=ALERT_WEBHOOK_TOKEN="$alert_token" \
   | kubectl apply -f - >/dev/null
 echo "secret resolveiq-secrets ready in namespace $NS (values not shown)"

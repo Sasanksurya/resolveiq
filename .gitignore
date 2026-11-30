@@ -61,3 +61,6 @@ eval/reports/
 deploy/build/*
 !deploy/build/.keep
 /frontend/node_modules
+
+# ---------- Stage 9: database backups (never committed) ----------
+backups/

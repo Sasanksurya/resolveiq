@@ -31,6 +31,9 @@ config:
   POSTGRES_USER: riq_admin
   RIQ_APP_DB_USER: riq_app
   MOCK_BANK_DB_USER: riq_bank_ro
+  RBI_RESOLUTION_DAYS: "30"       # Stage 9: /metrics counts open cases past the RBI deadline
+  RBI_AT_RISK_DAYS: "25"
+  LOG_FORMAT: json
 
 postgres:
   image: pgvector/pgvector:pg17
@@ -64,3 +67,13 @@ frontend:
 
 bootstrap:
   resources: {requests: {cpu: 50m, memory: 160Mi}, limits: {cpu: "1", memory: 512Mi}}
+
+# Stage 9: nightly pg_dump (same script as compose: files/pg_backup.sh), kept 7 days on a PVC.
+backup:
+  enabled: true
+  schedule: "0 2 * * *"           # 02:00 ...
+  timeZone: Asia/Kolkata          # ... IST
+  retentionDays: 7
+  storage: 2Gi
+  image: pgvector/pgvector:pg17   # matches the server, so pg_dump's version does too
+  resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 500m, memory: 256Mi}}

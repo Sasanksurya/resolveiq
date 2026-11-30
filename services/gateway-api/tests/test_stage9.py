@@ -104,3 +104,12 @@ def test_worker_log_lines_carry_the_case_id(db, test_db, caplog) -> None:
     lines = [json.loads(fmt.format(r)) for r in caplog.records if r.name == "riq.worker"]
     done = [line for line in lines if line.get("event") == "job_done"]
     assert done and done[0]["correlation_id"] == case_id
+
+
+def test_helm_chart_carries_the_same_backup_script_as_compose() -> None:
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[3]
+    chart_copy = repo / "deploy" / "helm" / "resolveiq" / "files" / "pg_backup.sh"
+    original = repo / "scripts" / "backup" / "pg_backup.sh"
+    assert chart_copy.read_text() == original.read_text(), "cp scripts/backup/pg_backup.sh deploy/helm/resolveiq/files/"

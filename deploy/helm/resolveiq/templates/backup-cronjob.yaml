@@ -1,0 +1,80 @@
+{{- if .Values.backup.enabled }}
+# Nightly database backup: pg_dump (custom format) + checksum + verify + prune, onto a PVC.
+# The script is files/pg_backup.sh, identical to scripts/backup/pg_backup.sh (a test checks it).
+# Restore: see docs/runbooks/db-restore.md. Run one now:
+#   kubectl -n resolveiq create job --from=cronjob/postgres-backup backup-now
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-backup-script
+  labels: {{- include "riq.labels" . | nindent 4 }}
+data:
+  pg_backup.sh: |
+{{ .Files.Get "files/pg_backup.sh" | indent 4 }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-backups
+  labels: {{- include "riq.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep   # backups survive `helm uninstall`
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: {{ .Values.backup.storage }}}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup
+  labels: {{- include "riq.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  timeZone: {{ .Values.backup.timeZone | quote }}
+  concurrencyPolicy: Forbid          # never two dumps at once
+  startingDeadlineSeconds: 3600      # missed by more than an hour (node down): skip, the next night runs
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels: {{- include "riq.selector" "postgres-backup" | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999               # the postgres user in the image
+            runAsGroup: 999
+            fsGroup: 999
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: pg-backup
+              image: {{ .Values.backup.image }}
+              imagePullPolicy: IfNotPresent
+              command: ["sh", "/scripts/pg_backup.sh"]
+              env:
+                - {name: PGHOST, value: postgres}
+                - name: PGUSER
+                  valueFrom: {configMapKeyRef: {name: resolveiq-config, key: POSTGRES_USER}}
+                - name: PGDATABASE
+                  valueFrom: {configMapKeyRef: {name: resolveiq-config, key: POSTGRES_DB}}
+                - name: PGPASSWORD
+                  valueFrom: {secretKeyRef: {name: {{ .Values.secretName }}, key: POSTGRES_PASSWORD}}
+                - {name: BACKUP_DIR, value: /backups}
+                - {name: BACKUP_RETENTION_DAYS, value: {{ .Values.backup.retentionDays | quote }}}
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: {drop: ["ALL"]}
+              resources: {{- toYaml .Values.backup.resources | nindent 16 }}
+              volumeMounts:
+                - {name: backups, mountPath: /backups}
+                - {name: script, mountPath: /scripts, readOnly: true}
+          volumes:
+            - name: backups
+              persistentVolumeClaim: {claimName: postgres-backups}
+            - name: script
+              configMap: {name: postgres-backup-script}
+{{- end }}
