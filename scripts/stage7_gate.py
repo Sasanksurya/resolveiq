@@ -198,61 +198,66 @@ def check_end_to_end(auth: dict) -> None:
 
 
 def check_self_heal(auth: dict) -> None:
-    """Keep the worker busy with a backlog, force-kill every worker pod, and wait until the old
-    pods are gone. Jobs still in the queue's processing list at that moment were reserved by a
-    dead worker and never acknowledged (orphans). Require: a replacement pod created after the
-    kill, every orphan reclaimed after its lease (QUEUE_LEASE_S=60) and its case finished
-    exactly once, and the whole backlog finished."""
+    """Two kinds of death, with a backlog keeping the worker busy:
+    a) crash: SIGKILL the worker process (from the kind node, like the OOM killer) right after it
+       reserves a job. The job is orphaned (reserved, never acknowledged). Kubernetes restarts the
+       container; the job must be reclaimed after its lease (QUEUE_LEASE_S=60), acknowledged, and
+       its case finished exactly once.
+    b) delete: delete the worker pod; the Deployment must create a new pod that becomes Ready.
+    Then the whole backlog must finish."""
     name = "kill a pod → it self-heals"
     q = "riq:q:pipeline"
 
     def workers() -> list[dict]:
         return json.loads(kc("get pods -l app.kubernetes.io/name=pipeline-worker -o json"))["items"]
+
+    def ready(p: dict) -> bool:
+        return bool(p["status"].get("containerStatuses")) and all(c.get("ready") for c in p["status"]["containerStatuses"])
+
+    def redis(cmd: str) -> str:
+        return kc(f"exec deploy/redis -- redis-cli {cmd}")
     try:
-        old = [p["metadata"]["name"] for p in workers()]
         backlog = [file_complaint(f"Complaint {i} ({secrets.token_hex(3)}): on 20 Nov 2026 my UPI payment of "
                                   f"Rs {1000 + i * 37:,} to shop{i}@okhdfc was debited but never credited.", None)
-                   for i in range(30)]
-        kc(f"exec deploy/redis -- sh -c 'for i in $(seq 1200); do [ -n \"$(redis-cli LINDEX {q}:processing 0)\" ] "
-           "&& exit 0; sleep 0.05; done; exit 1'", timeout=90)
+                   for i in range(40)]
+        orphans: list[str] = []
+        for attempt in range(1, 6):  # catch the worker while it holds a job
+            kc(f"exec deploy/redis -- sh -c 'for i in $(seq 1200); do [ -n \"$(redis-cli LINDEX {q}:processing 0)\" ] "
+               "&& exit 0; sleep 0.02; done; exit 1'", timeout=90)
+            sh("docker exec resolveiq-control-plane pkill -9 -f 'python -m app.worker'", check=False)
+            time.sleep(1)
+            orphans = redis(f"LRANGE {q}:processing 0 -1").split()
+            if orphans:
+                break
+            log(f"attempt {attempt}: the worker was between jobs when it died; trying again")
+            wait(lambda: any(ready(p) for p in workers()) or None, 180)
+        assert orphans, "could not catch the worker holding a job in 5 attempts"
         killed_at = time.time()
-        kc(f"delete pod {' '.join(old)} --grace-period=0 --force --wait=false", check=False)
-        assert wait(lambda: not {p["metadata"]["name"] for p in workers()} & set(old) or None, 60, every=0.5), \
-            "old worker pods did not go away"
-        ready_now = [p["metadata"]["name"] for p in workers() if p["status"].get("containerStatuses")
-                     and all(c.get("ready") for c in p["status"]["containerStatuses"])]
-        orphans = kc(f"exec deploy/redis -- redis-cli LRANGE {q}:processing 0 -1").split()
-        log(f"killed {old}; orphaned jobs {orphans}; workers ready at that moment: {ready_now}")
-        assert not ready_now, "a replacement was already working; orphans are ambiguous, rerun the gate"
-        assert orphans, "the worker was idle when it died (no reserved job); rerun the gate"
-        orphan_cases = [json.loads(kc(f"exec deploy/redis -- redis-cli HGET {q}:job:{j} payload"))["case_id"]
-                        for j in orphans]
+        orphan_cases = [json.loads(redis(f"HGET {q}:job:{j} payload"))["case_id"] for j in orphans]
+        log(f"SIGKILLed the worker on attempt {attempt}; orphaned jobs {orphans} ({orphan_cases})")
 
-        def new_ready():
-            return [p["metadata"]["name"] for p in workers() if p["metadata"]["name"] not in old
-                    and datetime.fromisoformat(p["metadata"]["creationTimestamp"].replace("Z", "+00:00"))
-                    .timestamp() >= killed_at - 2
-                    and p["status"].get("containerStatuses")
-                    and all(c.get("ready") for c in p["status"]["containerStatuses"])] or None
-        new = wait(new_ready, 240)
-        assert new, "no replacement worker became Ready"
-        done = wait(lambda: all(case_of(c, auth)["status"] in TERMINAL for c in backlog) or None, 480, every=5)
-        assert done, "the backlog did not finish after the kill"
-        # The orphan only counts as handled once the replacement reclaimed it after its lease and
-        # acknowledged it: out of the processing list, job state "done".
-        def orphans_acked():
-            reserved = kc(f"exec deploy/redis -- redis-cli LRANGE {q}:processing 0 -1").split()
-            states = [kc(f"exec deploy/redis -- redis-cli HGET {q}:job:{j} state") for j in orphans]
-            return (not set(orphans) & set(reserved) and all(st == "done" for st in states)) or None
-        assert wait(orphans_acked, 300, every=5), f"orphaned jobs {orphans} were not reclaimed and acknowledged"
+        def acked():
+            reserved = redis(f"LRANGE {q}:processing 0 -1").split()
+            return (not set(orphans) & set(reserved)
+                    and all(redis(f"HGET {q}:job:{j} state") == "done" for j in orphans)) or None
+        assert wait(acked, 300, every=5), f"orphaned jobs {orphans} were not reclaimed and acknowledged"
         took = time.time() - killed_at
+        restarts = sum(c.get("restartCount", 0) for p in workers() for c in p["status"].get("containerStatuses", []))
         for c in orphan_cases:
             finished = [a for a in case_of(c, auth)["audit"] if a["action"] in STATUS_ACTIONS]
             assert len(finished) == 1, f"{c} finished {len(finished)} times"
-        record(name, True, f"{len(old)} worker pod(s) force-killed during a {len(backlog)}-case backlog; the dead "
-               f"worker left {len(orphans)} reserved job(s) ({', '.join(orphan_cases)}); replacement {new[0]} "
-               f"reclaimed and acknowledged them after the lease expired ({took:.0f} s after the kill); each "
-               "case finished exactly once and the whole backlog finished")
+
+        old = [p["metadata"]["name"] for p in workers()]
+        kc(f"delete pod {' '.join(old)} --wait=false")
+        new = wait(lambda: [p["metadata"]["name"] for p in workers() if p["metadata"]["name"] not in old
+                            and ready(p)] or None, 240)
+        assert new, "no replacement pod became Ready after the delete"
+        done = wait(lambda: all(case_of(c, auth)["status"] in TERMINAL for c in backlog) or None, 480, every=5)
+        assert done, "the backlog did not finish"
+        record(name, True, f"(a) worker SIGKILLed while holding job(s) for {', '.join(orphan_cases)}; container "
+               f"restarted by Kubernetes ({restarts} restart(s)); the orphan was reclaimed after its lease and "
+               f"acknowledged {took:.0f} s later, case finished exactly once. (b) worker pod deleted → "
+               f"Deployment created {new[0]} (Ready). All {len(backlog)} backlog cases finished")
     except Exception as exc:  # noqa: BLE001
         record(name, False, str(exc)[:300])
 
