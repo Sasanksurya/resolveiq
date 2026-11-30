@@ -35,7 +35,7 @@ Sources: `docs/PROJECT_PLAN.md` (Stage 7 leftovers, Stage 8), `docs/stages/stage
 `docs/governance/`: model card (classifier + LLM), prompt card, data and PII handling, audit trail, risk register, human-in-the-loop policy. `scripts/check_governance.py` checks the documents against the code (env flags, thresholds, prompt versions, audit actions).
 **Done when:** the check passes.
 
-### Session 5 — Gate check
+### Session 5 — Gate check *(PASS 30 Nov)*
 `scripts/stage8_gate.sh` prints PASS/FAIL:
 1. the SDK works against the running gateway (create → status → approve → Resolved)
 2. the prompt version is recorded on a case
@@ -44,3 +44,21 @@ Sources: `docs/PROJECT_PLAN.md` (Stage 7 leftovers, Stage 8), `docs/stages/stage
 5. a simulated metric drop raises an alert
 6. the governance docs exist and match the code
 7. RIQ-10002 unchanged
+
+## Gate result (30 Nov 2026): **PASS**, 7/7
+
+Run with `scripts/stage8_gate.sh` (evidence: [stage-8-gate.md](stage-8-gate.md)). Compose kept running; no Groq calls; nothing sent.
+
+| # | Check | Result |
+|---|---|---|
+| 1 | SDK works against the running gateway (create, idempotent retry, status, approve → Resolved, customer list, webhook verify) | PASS |
+| 2 | Prompt version recorded on a case (`draft.prompt = draft_reply@v1`, model, tokens; audit row; log line) | PASS |
+| 3 | A deliberate prompt change triggers the eval job (and an unversioned change fails the lock test) | PASS |
+| 4 | An MLflow run shows the quality metrics (experiment `riq-quality`) | PASS |
+| 5 | A simulated metric drop raises an alert (exit 3, run tagged, alert file) | PASS |
+| 6 | Governance docs exist and match the code | PASS |
+| 7 | RIQ-10002 unchanged | PASS |
+
+The gate's quality numbers come from the **mock** LLM (40 cases), so they check the plumbing, not model quality.
+
+Still open from the Stage 8 plan list: the MLflow registry promotion gate, the RAGAS and LLM-judge runners (they need live calls), Prefect/Airflow pipelines with recall@5 tracking, multilingual responsible-AI checks, service-request categories, and publishing to Hugging Face.
