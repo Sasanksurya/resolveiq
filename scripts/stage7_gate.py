@@ -238,14 +238,21 @@ def check_self_heal(auth: dict) -> None:
         assert new, "no replacement worker became Ready"
         done = wait(lambda: all(case_of(c, auth)["status"] in TERMINAL for c in backlog) or None, 480, every=5)
         assert done, "the backlog did not finish after the kill"
+        # The orphan only counts as handled once the replacement reclaimed it after its lease and
+        # acknowledged it: out of the processing list, job state "done".
+        def orphans_acked():
+            reserved = kc(f"exec deploy/redis -- redis-cli LRANGE {q}:processing 0 -1").split()
+            states = [kc(f"exec deploy/redis -- redis-cli HGET {q}:job:{j} state") for j in orphans]
+            return (not set(orphans) & set(reserved) and all(st == "done" for st in states)) or None
+        assert wait(orphans_acked, 300, every=5), f"orphaned jobs {orphans} were not reclaimed and acknowledged"
         took = time.time() - killed_at
         for c in orphan_cases:
             finished = [a for a in case_of(c, auth)["audit"] if a["action"] in STATUS_ACTIONS]
             assert len(finished) == 1, f"{c} finished {len(finished)} times"
         record(name, True, f"{len(old)} worker pod(s) force-killed during a {len(backlog)}-case backlog; the dead "
                f"worker left {len(orphans)} reserved job(s) ({', '.join(orphan_cases)}); replacement {new[0]} "
-               f"reclaimed them after the lease, each finished exactly once, and the whole backlog finished "
-               f"{took:.0f} s after the kill")
+               f"reclaimed and acknowledged them after the lease expired ({took:.0f} s after the kill); each "
+               "case finished exactly once and the whole backlog finished")
     except Exception as exc:  # noqa: BLE001
         record(name, False, str(exc)[:300])
 
@@ -294,7 +301,7 @@ def write_result(before: str, after: str) -> None:
     passed = all(ok for _, ok, _ in results)
     rows = "\n".join(f"| {i} | {n} | {'PASS' if ok else 'FAIL'} | {d} |" for i, (n, ok, d) in enumerate(results, 1))
     RESULT_MD.write_text(
-        f"# Stage 7 gate result\n\nRun: {datetime.now():%d %b %Y %H:%M} IST-local, `scripts/stage7_gate.sh` on kind "
+        f"# Stage 7 gate result\n\nRun: {datetime.now():%d %b %Y %H:%M} (laptop clock, UTC), `scripts/stage7_gate.sh` on kind "
         f"(1 node). LLM mocked (no Groq), NOTIFY_MODE=console.\n\n| # | Check | Result | Evidence |\n|---|---|---|---|\n"
         f"{rows}\n\n**Gate: {'PASS' if passed else 'FAIL'}** "
         f"({sum(ok for _, ok, _ in results)}/{len(results)}). RIQ-10002 fingerprint before `{before[:24]}…`, after "
