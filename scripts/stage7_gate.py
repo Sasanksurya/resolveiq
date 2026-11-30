@@ -116,7 +116,11 @@ def phase_cluster_up(password_hash: str) -> None:
         sh("scripts/k8s_up.sh", timeout=900)
     else:
         sh("docker start resolveiq-control-plane")
-    sh(f"kubectl --context {CTX} wait --for=condition=Ready node --all --timeout=180s", timeout=200)
+    # Right after `docker start` the API server answers before its RBAC is loaded: retry.
+    assert wait(lambda: sh(f"kubectl --context {CTX} wait --for=condition=Ready node --all --timeout=20s",
+                           timeout=30) or "ready", 300, every=5), "kind node not Ready"
+    assert wait(lambda: "Running" in kc("get pods -n kube-system -l k8s-app=kube-dns --no-headers", check=False)
+                or None, 180, every=5), "coredns not running"
     for img in ("riq-gateway", "riq-ml", "riq-mock-bank", "riq-frontend"):
         sh(f"kind load docker-image {img}:stage7 --name resolveiq", timeout=900)
     # From scratch: no release, no namespace, no volumes left from earlier runs.
