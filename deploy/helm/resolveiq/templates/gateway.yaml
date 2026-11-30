@@ -23,8 +23,8 @@ spec:
 {{ include "riq.secret" (list "ANALYST_USERNAME" .) | indent 12 }}
 {{ include "riq.secret" (list "ANALYST_PASSWORD_HASH" .) | indent 12 }}
           # Ready = the database answers (/health runs SELECT 1). Alive = the process listens.
-          readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10, timeoutSeconds: 4}
-          livenessProbe: {tcpSocket: {port: http}, initialDelaySeconds: 20, periodSeconds: 20, failureThreshold: 3}
+          readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {timeoutSeconds: 5, tcpSocket: {port: http}, initialDelaySeconds: 20, periodSeconds: 20, failureThreshold: 3}
           {{- include "riq.containerSecurity" . | nindent 10 }}
           resources: {{- toYaml .Values.gateway.resources | nindent 12 }}
 ---

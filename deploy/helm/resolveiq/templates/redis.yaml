@@ -29,8 +29,8 @@ spec:
           imagePullPolicy: IfNotPresent
           args: ["redis-server", "--appendonly", "yes", "--maxmemory", "48mb"]
           ports: [{containerPort: 6379}]
-          readinessProbe: {exec: {command: ["redis-cli", "ping"]}, periodSeconds: 5}
-          livenessProbe: {exec: {command: ["redis-cli", "ping"]}, initialDelaySeconds: 10, periodSeconds: 15}
+          readinessProbe: {timeoutSeconds: 5, exec: {command: ["redis-cli", "ping"]}, periodSeconds: 5}
+          livenessProbe: {timeoutSeconds: 5, exec: {command: ["redis-cli", "ping"]}, initialDelaySeconds: 10, periodSeconds: 15}
           {{- include "riq.containerSecurity" . | nindent 10 }}
           resources: {{- toYaml .Values.redis.resources | nindent 12 }}
           volumeMounts: [{name: data, mountPath: /data}]

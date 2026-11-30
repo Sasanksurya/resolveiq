@@ -9,7 +9,7 @@ Sources: `docs/PROJECT_PLAN.md` (Stage 7 + items deferred from Stage 6), `docs/s
 | Topic | Decision | Why |
 |---|---|---|
 | Cluster | **kind** (1 node), **ingress-nginx** and **metrics-server** installed by `scripts/k8s_up.sh`. | Free, runs inside Docker, close to a real cluster. |
-| RAM budget (~3.7 GB laptop) | Small requests (10–200 Mi), limits ≤ 1 Gi (ml-service), 1 replica each, HPA worker 1→3. No Ollama in the cluster. While testing, the compose `gateway-api` and `pipeline-worker` are **stopped** (not deleted); compose `db`, `mock-bank` and `ml-service` keep running because the overnight Groq script uses them. | Fits next to the compose stack. |
+| RAM budget (~3.7 GB laptop) | Small requests (10–200 Mi), limits ≤ 1 Gi (ml-service), 1 replica each, HPA worker 1→2. No Ollama in the cluster. While testing, the compose `gateway-api` and `pipeline-worker` are **stopped** (not deleted); compose `db`, `mock-bank` and `ml-service` keep running because the overnight Groq script uses them. | Fits next to the compose stack. |
 | LLM | `LLM_PROVIDER=mock` in the cluster: a deterministic model that answers without any network call. | No Groq calls, no quota. |
 | Images | One image per Python codebase: `riq-gateway` (gateway, pipeline-worker, notification-service: same code, different command), `riq-ml` (classifier + MiniLM + cross-encoder baked in, no download at start), `riq-mock-bank`, `riq-frontend` (nginx). All multi-stage, non-root (uid 10001), with `/health` or a heartbeat file. | Worker and notifier share the gateway's code; three copies of the same 800 MB image would waste the node's disk and RAM. |
 | Notifications | The worker stops sending the outbox (`WORKER_OUTBOX=0`); the **notification-service** deployment sends it (customer emails, status messages, bank webhooks). In the cluster `NOTIFY_MODE=console`. | One job per service; nothing leaves the laptop from the cluster. |
@@ -28,7 +28,7 @@ Multi-stage Dockerfiles (build venv in one stage, copy only the venv + code into
 **Done when:** `helm install` on a new cluster gives all pods Ready.
 
 ### Session 3 — Probes, limits, HPA, ingress
-Liveness/readiness (and startup for ml-service) probes, requests/limits on every container, HPA on the worker (CPU 60 %, 1→3), ingress `riq.localhost` → frontend `/`, gateway `/v1`, `/health`.
+Liveness/readiness (and startup for ml-service) probes, requests/limits on every container, HPA on the worker (CPU 60 %, 1→2), ingress `riq.localhost` → frontend `/`, gateway `/v1`, `/health`.
 **Done when:** a complaint posted through the ingress is processed.
 
 ### Session 4 — Deferred from Stage 6 *(skip if weekly usage is the blocker)*

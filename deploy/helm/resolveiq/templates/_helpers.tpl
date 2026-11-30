@@ -54,11 +54,13 @@ env:
 {{- define "riq.heartbeatProbes" -}}
 livenessProbe:
   exec: {command: ["sh", "-c", "test $(( $(date +%s) - $(stat -c %Y /tmp/riq-heartbeat) )) -lt 180"]}
-  initialDelaySeconds: 60
+  timeoutSeconds: 5
+  initialDelaySeconds: 90
   periodSeconds: 20
   failureThreshold: 3
 readinessProbe:
   exec: {command: ["test", "-f", "/tmp/riq-heartbeat"]}
+  timeoutSeconds: 5
   initialDelaySeconds: 5
   periodSeconds: 10
 {{- end }}

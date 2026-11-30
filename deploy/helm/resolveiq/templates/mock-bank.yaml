@@ -24,8 +24,8 @@ spec:
             - name: DATABASE_URL
               value: "postgresql://$(MOCK_BANK_DB_USER):$(MOCK_BANK_DB_PASSWORD)@postgres:5432/$(POSTGRES_DB)"
 {{ include "riq.secret" (list "WEBHOOK_SECRET" .) | indent 12 }}
-          readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10}
-          livenessProbe: {httpGet: {path: /health, port: http}, initialDelaySeconds: 20, periodSeconds: 20, failureThreshold: 3}
+          readinessProbe: {timeoutSeconds: 5, httpGet: {path: /health, port: http}, periodSeconds: 10}
+          livenessProbe: {timeoutSeconds: 5, httpGet: {path: /health, port: http}, initialDelaySeconds: 20, periodSeconds: 20, failureThreshold: 3}
           {{- include "riq.containerSecurity" . | nindent 10 }}
           resources: {{- toYaml .Values.mockBank.resources | nindent 12 }}
 ---

@@ -20,8 +20,8 @@ spec:
           env:
             - {name: GATEWAY_URL, value: "http://gateway-api:8000"}
 {{ include "riq.secret" (list "BANK_API_KEY" .) | indent 12 }}
-          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10}
-          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20}
+          readinessProbe: {timeoutSeconds: 5, httpGet: {path: /healthz, port: http}, periodSeconds: 10}
+          livenessProbe: {timeoutSeconds: 5, httpGet: {path: /healthz, port: http}, periodSeconds: 20}
           {{- include "riq.containerSecurity" . | nindent 10 }}
           resources: {{- toYaml .Values.frontend.resources | nindent 12 }}
 ---

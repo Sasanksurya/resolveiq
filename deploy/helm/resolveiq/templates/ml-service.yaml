@@ -26,9 +26,9 @@ spec:
             - {name: OMP_NUM_THREADS, value: "1"}
             - {name: TOKENIZERS_PARALLELISM, value: "false"}
           # Loading MiniLM + the cross-encoder takes ~40 s; up to 5 min before liveness starts.
-          startupProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10, failureThreshold: 30}
-          readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10, timeoutSeconds: 4}
-          livenessProbe: {tcpSocket: {port: http}, periodSeconds: 20, failureThreshold: 3}
+          startupProbe: {timeoutSeconds: 5, httpGet: {path: /health, port: http}, periodSeconds: 10, failureThreshold: 30}
+          readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {timeoutSeconds: 5, tcpSocket: {port: http}, periodSeconds: 20, failureThreshold: 3}
           {{- include "riq.containerSecurity" . | nindent 10 }}
           resources: {{- toYaml .Values.mlService.resources | nindent 12 }}
 ---
