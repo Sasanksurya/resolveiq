@@ -598,3 +598,4 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **`docs/stages/stage-6-gate.md` (new):** the latest gate table, written by the gate script.
 - **Data fix:** the mock bank's planted test customer (id 201) still had an email from an older seed, so the allowlist correctly blocked the first gate email. That one bank row now matches `TEST_CUSTOMER_EMAIL` (DB backed up first, `~/resolveiq-backups/`).
 - **Telegram:** optional and disabled; email is the only delivery channel for now.
+- **Gate check 7 (`scripts/stage6_gate.py`):** the Stage 4 prompt-injection check, rerun through the queue with a mocked LLM *scripted to obey* the injected order. It is never called: code flags the injection at classify, so the case goes to a human, no amounts change, and approve is refused. *Key concept:* *test the defence against a model that fails* (a well-behaved mock would pass even with no defence).

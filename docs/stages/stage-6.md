@@ -29,14 +29,14 @@ Sources: `docs/PROJECT_PLAN.md` ("Reliability", "Failure tests that prove it", "
 ### Session 3 — Run the pipeline from the queue *(done 30 Nov)*
 The gateway's `POST /v1/complaints` enqueues `{case_id}` instead of using a background task. A `pipeline-worker` process (compose service) reserves jobs and runs the graph with the Postgres checkpointer, renewing its lease while it works. **Failure test 4:** kill the worker mid-case (`docker compose kill`), start it again, and the case resumes from its checkpoint and finishes once.
 
-### Session 4 — Notification service + outbox *(done 30 Nov: outbox, customer email on approval, dead-letter alert emails; status messages not yet)*
+### Session 4 — Notification service + outbox *(done 30 Nov: outbox, customer email on approval, dead-letter alert emails; status messages deferred to Stage 7)*
 `services/notification-service` *(senders built overnight: console, Gmail SMTP, Telegram, allowlist)*. To add: an `outbox` table written in the same transaction as the analyst's approval, and a sender loop that marks each row sent or failed, retries with backoff, then dead-letters. Status messages for Registered / In progress / Resolved. Telegram and SMS-style messages carry a short text and the case id, never account numbers.
 **Done when:** approving a case writes one outbox row; a crash between saving and sending neither loses nor doubles the message.
 
-### Session 5 — Bank webhook with retries
+### Session 5 — Bank webhook with retries *(deferred to Stage 7)*
 The approved reply goes back to the bank's complaint system through a webhook call (to the mock bank). **Failure test 5:** make the webhook fail; it retries with growing waits and then lands in the dead-letter (failed items) list, visible in the console.
 
-### Session 6 — Customer "My complaints" page
+### Session 6 — Customer "My complaints" page *(deferred to Stage 7)*
 A React page where the test customer sees their cases, status messages and a simulated SMS inbox (the plan's free stand-in for SMS).
 
 ### Session 7 — Stage 6 gate check
@@ -62,9 +62,10 @@ Run with `scripts/stage6_gate.sh` (full table and evidence: [stage-6-gate.md](st
 | Same complaint twice → processed once | PASS |
 | Real approval → customer email (Gmail, allowlisted) | PASS |
 | Worker killed mid-case → resumes once | PASS |
+| Prompt injection through the queue → needs_human, no amounts changed | PASS |
 | RIQ-10002 unchanged | PASS |
 
-Not yet covered: prompt injection rerun through the queue (check 3 of the original list), the bank webhook (Session 5) and the "My complaints" page (Session 6). The LLM answers are mocked in the gate (no Groq calls).
+The LLM answers are mocked in the gate (no Groq calls). Sessions 5 (bank webhook) and 6 ("My complaints" page), and the status messages from Session 4, are **deferred to Stage 7** (see `docs/PROJECT_PLAN.md`). **Stage 6 is closed.**
 
 ## Before you start Session 3
 

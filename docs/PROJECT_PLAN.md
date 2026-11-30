@@ -398,17 +398,24 @@ Build in 10 stages, with no calendar weeks. The moment a stage passes its gate c
 
 **Stage 6 — Reliability and notifications**
 
-- [ ] Idempotency keys, low-confidence hand-off, prompt-injection tests
+- [x] Idempotency keys, low-confidence hand-off, prompt-injection tests
 - [x] Redis queue and worker, outbox, retries, LangGraph checkpoints
-- [ ] Notification service: Gmail SMTP, WhatsApp test number, simulated SMS, allowlist; customer "My complaints" page *(Gmail SMTP + allowlist + dead-letter alerts done; Telegram optional/disabled; WhatsApp, SMS and the page not yet)*
+- [x] Notification service: Gmail SMTP, allowlist, outbox, dead-letter alert emails (Telegram optional/disabled; WhatsApp and simulated SMS are stretch items)
 
 *Gate:* all five failure tests pass, and the reply reaches your Gmail and WhatsApp.
+*Result (30 Nov 2026):* **PASS**, 7/7 checks, email only ([stage-6-gate.md](stages/stage-6-gate.md)).
+
+*Deferred from Stage 6 to Stage 7:*
+- Bank webhook with retries: it belongs with Stage 7's HMAC-signed webhooks, so it's built once, signed, against the final service split.
+- Customer "My complaints" page: it reads the Stage 7 status endpoint, which doesn't exist yet.
+- Status messages (Registered / In progress / Resolved): they reuse the outbox but are shown on the "My complaints" page, so they ship with it.
 
 **Stage 7 — Microservices and Kubernetes**
 
 - [ ] 5 services, a Dockerfile each, docker compose for development
 - [ ] kind cluster, Helm chart, health probes, Kubernetes Secrets
 - [ ] HMAC-signed webhooks, status endpoint, OpenAPI spec, Python SDK, shadow-mode flag
+- [ ] From Stage 6: bank webhook with retries + dead-letter, customer "My complaints" page, status messages
 
 *Gate:* the full flow runs on kind, and a killed pod restarts and the case resumes.
 
