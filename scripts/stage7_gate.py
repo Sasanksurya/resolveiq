@@ -96,7 +96,10 @@ def file_complaint(text: str = UPI_TEXT, ref: str | None = UPI_REF) -> str:
 
 
 def fingerprint() -> str:
-    return sh(f'docker exec resolveiq-db sh -c \'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "{FP_SQL}"\'')
+    p = subprocess.run(["docker", "exec", "-i", "resolveiq-db", "sh", "-c",
+                        'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -v ON_ERROR_STOP=1'],
+                       input=FP_SQL + ";", capture_output=True, text=True, timeout=60, check=True)
+    return p.stdout.strip()
 
 
 def compose(cmd: str) -> None:
