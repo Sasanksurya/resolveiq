@@ -25,9 +25,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
-from faker import Faker
-
 import seed
+from faker import Faker
 from seed import IST, WINDOW_END, WINDOW_START, Account, BankData, Customer, Transaction
 
 AS_OF_DATE = date(2026, 11, 28)

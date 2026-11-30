@@ -26,6 +26,8 @@ from riq_pipeline import signals
 from riq_pipeline.config import load_env
 from riq_pipeline.llm import LLMFailed, StructuredLLM
 from riq_pipeline.ml_client import MLClient, MLServiceError, ModelPrediction
+from riq_pipeline.prompts import PromptText
+from riq_pipeline.prompts import load as load_prompt
 from riq_pipeline.redact import RedactedText
 from riq_pipeline.schemas import MistakeType
 
@@ -58,15 +60,11 @@ def second_opinion_schema() -> type[BaseModel]:
     )
 
 
-def system_prompt() -> str:
+def system_prompt() -> PromptText:
+    """config/prompts/classify_second_opinion.md, filled with the categories and mistake types."""
     categories = "\n".join(f"- {code}: {text}" for code, text in rbi_categories().items())
     issues = "\n".join(f"- {m.value}" for m in MistakeType)
-    return ("You classify complaints made to an Indian bank into exactly one RBI complaint category.\n"
-            f"Categories:\n{categories}\n\n"
-            "Also say which of these mistake types the customer is describing, or null if none fits:\n"
-            f"{issues}\n\n"
-            "Personal data has been replaced with placeholders like <PERSON_1>. "
-            "Give a one-sentence reason. Do not calculate or state any amounts.")
+    return load_prompt("classify_second_opinion").render(categories=categories, issues=issues)
 
 
 class Classification(BaseModel):
@@ -80,6 +78,7 @@ class Classification(BaseModel):
     hint_terms: list[str] = Field(default_factory=list)
     second_opinion_asked: bool = False
     second_opinion_reasons: list[str] = Field(default_factory=list)
+    second_opinion_prompt: str | None = None   # e.g. "classify_second_opinion@v1"
     llm_category: str | None = None
     llm_reason: str | None = None
     claimed_issue: MistakeType | None = None
@@ -147,8 +146,10 @@ def _base(text: RedactedText, prediction: ModelPrediction | None, hint: signals.
 def _ask_llm(result: Classification, text: RedactedText, llm: StructuredLLM, why: list[str]) -> None:
     result.second_opinion_asked = True
     result.second_opinion_reasons = why
+    prompt = system_prompt()
+    result.second_opinion_prompt = f"{prompt.prompt_id}@v{prompt.prompt_version}"
     try:
-        opinion = llm.ask(system_prompt(), text, second_opinion_schema())
+        opinion = llm.ask(prompt, text, second_opinion_schema())
     except LLMFailed as exc:
         result.needs_human = True
         result.needs_human_reasons.append(f"LLM second opinion failed twice: {exc}")

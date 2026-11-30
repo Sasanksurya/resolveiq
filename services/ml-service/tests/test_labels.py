@@ -1,5 +1,4 @@
 import pytest
-
 from ml_service.labels import (
     CURRENT_PRODUCTS,
     RENAMED,

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: resolveiq
+description: ResolveIQ complaint pipeline on Kubernetes (kind) - gateway, worker, ml, mock bank, notifier, frontend, Postgres, Redis
+type: application
+version: 0.9.0
+appVersion: "stage7"

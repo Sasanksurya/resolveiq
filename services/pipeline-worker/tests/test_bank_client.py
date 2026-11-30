@@ -5,9 +5,7 @@ from decimal import Decimal
 import httpx
 import pytest
 import respx
-
-from riq_pipeline.bank_client import (BankBadResponse, BankClient, BankNotFound,
-                                      BankUnavailable)
+from riq_pipeline.bank_client import BankBadResponse, BankClient, BankNotFound, BankUnavailable
 
 BASE = "http://bank.test"
 

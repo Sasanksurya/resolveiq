@@ -1,0 +1,41 @@
+# notification-service: sends the outbox (customer replies, status messages, signed bank webhooks).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification-service
+  labels: {{- include "riq.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "riq.selector" "notification-service" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "riq.selector" "notification-service" | nindent 8 }}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "9102", prometheus.io/path: /metrics}
+    spec:
+      {{- include "riq.podSecurity" . | nindent 6 }}
+      containers:
+        - name: notification-service
+          image: {{ include "riq.image" (list "riq-gateway" .) }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: ["python", "-m", "app.notifier_service"]
+          ports: [{containerPort: 9102, name: metrics}]
+          {{- include "riq.appEnv" . | nindent 10 }}
+            - {name: BANK_WEBHOOK_URL, value: "http://mock-bank:8000/v1/webhooks/complaint-update"}
+            - {name: METRICS_PORT, value: "9102"}
+            # Alertmanager's webhook (POST /alerts). Optional: without it every alert is refused.
+            - name: ALERT_WEBHOOK_TOKEN
+              valueFrom: {secretKeyRef: {name: {{ .Values.secretName }}, key: ALERT_WEBHOOK_TOKEN, optional: true}}
+          {{- include "riq.heartbeatProbes" . | nindent 10 }}
+          {{- include "riq.containerSecurity" . | nindent 10 }}
+          resources: {{- toYaml .Values.notifier.resources | nindent 12 }}
+---
+# Alertmanager posts alerts to notification-service:9102/alerts; Prometheus scrapes /metrics here too.
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification-service
+  labels: {{- include "riq.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "riq.selector" "notification-service" | nindent 4 }}
+  ports: [{port: 9102, targetPort: metrics, name: metrics}]

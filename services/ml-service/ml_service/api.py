@@ -3,7 +3,7 @@
 POST /classify  -> CFPB product, RBI category and a confidence from predict_proba
 POST /embed     -> MiniLM sentence vectors (normalised, so dot product = cosine)
 POST /rerank    -> cross-encoder relevance scores for (query, passage) pairs
-GET  /health
+GET  /health, GET /metrics (Prometheus)
 
 The classifier is the registered MLflow model (TF-IDF + logistic regression from
 Stage 3), loaded once at startup. MiniLM and the cross-encoder are loaded at startup
@@ -17,15 +17,18 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Protocol
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from ml_service.labels import rbi_category
+from ml_service.logjson import reset_correlation_id, set_correlation_id, setup_logging
+from ml_service.metrics import CONTENT_TYPE, REGISTRY, counter, histogram
 
 log = logging.getLogger(__name__)
 
@@ -190,6 +193,35 @@ class Health(BaseModel):
     model_version: str | None
 
 
+# ---------- metrics ----------
+
+REQUESTS = counter("riq_http_requests_total", "HTTP requests by route and status code",
+                   ["service", "method", "route", "status"])
+LATENCY = histogram("riq_http_request_duration_seconds", "HTTP request latency", ["service", "method", "route"])
+PREDICTIONS = counter("riq_ml_predictions_total", "Classifier predictions by RBI category", ["rbi_category"])
+ITEMS = counter("riq_ml_items_total", "Texts embedded / passages reranked", ["op"])
+
+
+def instrument(app: FastAPI, service: str = "ml-service") -> None:
+    @app.middleware("http")
+    async def observe(request: Request, call_next):
+        token = set_correlation_id(request.headers.get("x-correlation-id", "")[:64] or None)
+        started, status = time.perf_counter(), 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            return response
+        finally:
+            route = getattr(request.scope.get("route"), "path", "unmatched")
+            LATENCY.observe(time.perf_counter() - started, service=service, method=request.method, route=route)
+            REQUESTS.inc(service=service, method=request.method, route=route, status=str(status))
+            reset_correlation_id(token)
+
+    @app.get("/metrics", include_in_schema=False)
+    def metrics() -> Response:
+        return Response(REGISTRY.render(), media_type=CONTENT_TYPE)
+
+
 # ---------- app ----------
 
 
@@ -210,6 +242,7 @@ def create_app(classifier: LoadedClassifier | None = None, embedder: Embedder | 
 
     app = FastAPI(title="ResolveIQ ml-service", version="0.1.0", lifespan=lifespan,
                   description="Complaint classifier, text embeddings and reranking. No customer data is stored.")
+    instrument(app)
 
     @app.get("/health", response_model=Health)
     def health(request: Request) -> Health:
@@ -225,6 +258,7 @@ def create_app(classifier: LoadedClassifier | None = None, embedder: Embedder | 
         ranked = sorted(zip(clf.model.classes_, probs), key=lambda pair: pair[1], reverse=True)
         top = [ProductScore(product=str(p), rbi_category=rbi_category(str(p)), probability=round(float(s), 4))
                for p, s in ranked[:TOP_K]]
+        PREDICTIONS.inc(rbi_category=top[0].rbi_category)
         return ClassifyResponse(product=top[0].product, rbi_category=top[0].rbi_category,
                                 confidence=top[0].probability, top=top,
                                 model_uri=clf.uri, model_version=clf.version)
@@ -233,14 +267,17 @@ def create_app(classifier: LoadedClassifier | None = None, embedder: Embedder | 
     def embed(body: EmbedRequest, request: Request) -> EmbedResponse:
         emb: Embedder = request.app.state.embedder
         vectors = [[float(x) for x in row] for row in emb.encode(body.texts)]
+        ITEMS.inc(len(vectors), op="embed")
         return EmbedResponse(model=emb.model_name, dim=len(vectors[0]), vectors=vectors)
 
     @app.post("/rerank", response_model=RerankResponse)
     def rerank(body: RerankRequest, request: Request) -> RerankResponse:
         rr: Reranker = request.app.state.reranker
+        ITEMS.inc(len(body.passages), op="rerank")
         return RerankResponse(model=rr.model_name, scores=rr.score(body.query, body.passages))
 
     return app
 
 
+setup_logging("ml-service")  # JSON lines; LOG_FORMAT=text for plain ones
 app = create_app()

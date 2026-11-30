@@ -32,9 +32,11 @@ CREATE TABLE IF NOT EXISTS riq.cases (
     decided_by          TEXT,
     decided_at          TIMESTAMPTZ,
     embedding           vector(384),
+    dedup_facts         JSONB,      -- amounts, dates, HMAC-hashed identifiers (never raw values)
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE riq.cases ADD COLUMN IF NOT EXISTS dedup_facts JSONB;  -- added in Stage 5 (hybrid de-dup)
 CREATE INDEX IF NOT EXISTS cases_status_idx ON riq.cases (status, created_at DESC);
 CREATE INDEX IF NOT EXISTS cases_customer_idx ON riq.cases (customer_id, created_at DESC);
 
@@ -59,11 +61,31 @@ CREATE TABLE IF NOT EXISTS riq.idempotency_keys (
     PRIMARY KEY (client, key)
 );
 
+-- Stage 6: messages to send, written in the same transaction as the analyst's approval, so
+-- a crash between "approved" and "sent" can't lose the message. The body is the case's
+-- final_reply and the address is looked up from the bank at send time: no PII is stored here.
+CREATE TABLE IF NOT EXISTS riq.outbox (
+    id              BIGSERIAL PRIMARY KEY,
+    case_id         TEXT        NOT NULL REFERENCES riq.cases (case_id),
+    kind            TEXT        NOT NULL,                 -- e.g. customer_reply
+    channel         TEXT        NOT NULL,                 -- email
+    status          TEXT        NOT NULL DEFAULT 'pending' CHECK (status IN (
+                        'pending', 'sent', 'logged', 'blocked', 'dead')),
+    attempts        INT         NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_error      TEXT,
+    sent_at         TIMESTAMPTZ,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (case_id, kind, channel)                       -- one reply per case, however often approve runs
+);
+CREATE INDEX IF NOT EXISTS outbox_due_idx ON riq.outbox (next_attempt_at) WHERE status = 'pending';
+
 -- ---------- grants for the app role ----------
 GRANT USAGE ON SCHEMA riq, riq_graph TO {app_role};
 GRANT SELECT, INSERT, UPDATE ON riq.cases TO {app_role};
 GRANT SELECT, INSERT ON riq.audit_log, riq.idempotency_keys TO {app_role};
 REVOKE UPDATE, DELETE, TRUNCATE ON riq.audit_log FROM {app_role};
-GRANT USAGE ON SEQUENCE riq.case_seq, riq.audit_log_id_seq TO {app_role};
+GRANT SELECT, INSERT, UPDATE ON riq.outbox TO {app_role};
+GRANT USAGE ON SEQUENCE riq.case_seq, riq.audit_log_id_seq, riq.outbox_id_seq TO {app_role};
 GRANT SELECT ON riq.rbi_chunks TO {app_role};
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA riq_graph TO {app_role};

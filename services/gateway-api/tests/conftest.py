@@ -12,13 +12,12 @@ from datetime import date, datetime
 
 import psycopg
 import pytest
-from fastapi.testclient import TestClient
-from psycopg.conninfo import make_conninfo
-
 from app.auth import hash_password
 from app.config import Account, Settings, load_repo_env
 from app.main import create_app
 from app.runner import Pipeline
+from fastapi.testclient import TestClient
+from psycopg.conninfo import make_conninfo
 from riq_pipeline.bank_client import BankNotFound
 from riq_pipeline.draft import Draft
 from riq_pipeline.ml_client import ModelPrediction, ModelScore

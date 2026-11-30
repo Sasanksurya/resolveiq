@@ -3,11 +3,11 @@
 from datetime import datetime, timedelta
 
 import pytest
-
 from riq_pipeline import signals
 from riq_pipeline.dedup import CaseRef, cosine, find_duplicates
 from riq_pipeline.money import IST
 from riq_pipeline.redact import redact
+
 from tests.fixtures import complaint
 
 NOW = datetime(2026, 11, 28, 10, 0, tzinfo=IST)

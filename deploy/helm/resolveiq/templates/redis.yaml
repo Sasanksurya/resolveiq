@@ -1,0 +1,48 @@
+# Job queue. Append-only file on a PVC, so queued jobs survive a Redis pod restart.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: redis-data
+  labels: {{- include "riq.labels" . | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: {{ .Values.redis.storage }}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  labels: {{- include "riq.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "riq.selector" "redis" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "riq.selector" "redis" | nindent 8 }}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 999, fsGroup: 999}
+      containers:
+        - name: redis
+          image: {{ .Values.redis.image }}
+          imagePullPolicy: IfNotPresent
+          args: ["redis-server", "--appendonly", "yes", "--maxmemory", "48mb"]
+          ports: [{containerPort: 6379}]
+          readinessProbe: {timeoutSeconds: 5, exec: {command: ["redis-cli", "ping"]}, periodSeconds: 5}
+          livenessProbe: {timeoutSeconds: 5, exec: {command: ["redis-cli", "ping"]}, initialDelaySeconds: 10, periodSeconds: 15}
+          {{- include "riq.containerSecurity" . | nindent 10 }}
+          resources: {{- toYaml .Values.redis.resources | nindent 12 }}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: redis-data}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  labels: {{- include "riq.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "riq.selector" "redis" | nindent 4 }}
+  ports: [{port: 6379, targetPort: 6379}]

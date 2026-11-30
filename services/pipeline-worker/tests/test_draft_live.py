@@ -10,7 +10,6 @@ from decimal import Decimal
 
 import httpx
 import pytest
-
 from riq_pipeline.bank_client import BankClient
 from riq_pipeline.draft import draft_reply
 from riq_pipeline.index_rbi import connect
@@ -20,6 +19,7 @@ from riq_pipeline.redact import redact
 from riq_pipeline.retrieve import PgChunkStore, retrieve
 from riq_pipeline.schemas import MistakeType
 from riq_pipeline.verify import verify
+
 from tests.fixtures import complaint
 
 pytestmark = [pytest.mark.live, pytest.mark.skipif(os.environ.get("RUN_LIVE_LLM") != "1",

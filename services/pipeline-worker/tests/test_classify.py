@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import pytest
-
 from riq_pipeline.classify import classify, rbi_categories, second_opinion_schema
 from riq_pipeline.llm import LLMFailed
 from riq_pipeline.ml_client import MLServiceError, ModelPrediction, ModelScore
 from riq_pipeline.redact import redact
 from riq_pipeline.schemas import MistakeType as M
+
 from tests.fixtures import complaint
 
 

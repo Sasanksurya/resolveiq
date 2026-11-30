@@ -1,0 +1,7 @@
+line-length = 120
+target-version = "py312"
+extend-exclude = ["frontend", "data", "**/artifacts", "**/.venv"]
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501", "B008", "B905"]  # long lines: formatter-free repo; B008: FastAPI Depends(); B905: zip() of equal-length lists

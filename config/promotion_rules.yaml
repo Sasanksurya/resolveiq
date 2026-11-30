@@ -1,0 +1,7 @@
+# When a newly registered classifier version may replace the current one (MLflow alias `champion`).
+# Read by services/ml-service/ml_service/promotion.py. Metrics are the version's run metrics:
+# test_macro_f1 and one test_f1.<label> per category (logged by train.py / promotion.log_eval).
+alias: champion
+metric: test_macro_f1
+min_macro_f1_gain: 0.0      # the candidate must beat the champion's macro-F1 by more than this
+max_category_drop: 0.03     # no single category's F1 may fall by more than 3 points

@@ -1,0 +1,19 @@
+{{- if .Values.ingress.enabled }}
+# riq.localhost: /v1 -> gateway-api (the API), everything else -> frontend (console + "My complaints").
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: resolveiq
+  labels: {{- include "riq.labels" . | nindent 4 }}
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 64k
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  rules:
+    - host: {{ .Values.ingress.host }}
+      http:
+        paths:
+          - {path: /v1, pathType: Prefix, backend: {service: {name: gateway-api, port: {number: 8000}}}}
+          - {path: /health, pathType: Exact, backend: {service: {name: gateway-api, port: {number: 8000}}}}
+          - {path: /, pathType: Prefix, backend: {service: {name: frontend, port: {number: 80}}}}
+{{- end }}

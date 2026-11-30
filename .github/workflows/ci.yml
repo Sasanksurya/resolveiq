@@ -1,0 +1,133 @@
+# Tests and the eval gate on every push and pull request. No Groq calls here:
+# the scorecard replays the committed LLM answer cache (eval/cache/llm_answers.jsonl).
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_PYTHON: "3.12"
+  # CI-only values for the throwaway Postgres service; nothing here is a real secret.
+  DATABASE_URL: postgresql://postgres:postgres@localhost:5432/resolveiq
+  MOCK_BANK_DB_USER: riq_bank_api_ci
+  MOCK_BANK_DB_PASSWORD: ci-only-not-a-secret
+  TEST_CUSTOMER_EMAIL: test.customer@example.com
+  TEST_CUSTOMER_PHONE: "+919000000000"
+  MOCK_BANK_URL: http://127.0.0.1:8001
+  ML_SERVICE_URL: http://127.0.0.1:8002
+  VERIFY_AS_OF_DATE: "2026-11-28"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uvx ruff check .
+
+  python-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [services/mock-bank, services/ml-service, services/pipeline-worker, services/gateway-api,
+                  services/notification-service, pipelines, eval, sdk/python]
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: resolveiq
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+      - name: uv sync
+        working-directory: ${{ matrix.project }}
+        run: uv sync --locked
+      - name: "pytest (live LLM tests stay skipped: RUN_LIVE_LLM is not set)"
+        working-directory: ${{ matrix.project }}
+        run: uv run pytest -q -p no:warnings
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  scorecard:
+    # The golden-set scorecard + eval gate. Runs only once the LLM cache and baseline
+    # are committed (Stage 5 Session 4); until then it skips with a notice.
+    runs-on: ubuntu-latest
+    needs: [lint]
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: resolveiq
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Can the scorecard run without Groq?
+        id: ready
+        run: |
+          if [ -s eval/cache/llm_answers.jsonl ] && [ -f eval/baseline.json ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Scorecard skipped: eval/cache/llm_answers.jsonl or eval/baseline.json is not committed yet (fill the cache: riq_eval.scorecard --fill)."
+          fi
+      - uses: astral-sh/setup-uv@v6
+        if: steps.ready.outputs.run == 'true'
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+      - uses: actions/cache@v4
+        if: steps.ready.outputs.run == 'true'
+        with:
+          path: ~/.cache/huggingface
+          key: hf-models-minilm-crossencoder-v1
+      - name: Start mock bank + ml-service, index RBI clauses (classifier fetched with SHA-256 check)
+        if: steps.ready.outputs.run == 'true'
+        run: scripts/ci_stack.sh
+      - name: Scorecard (replay cached LLM answers, 0 tokens)
+        if: steps.ready.outputs.run == 'true'
+        working-directory: eval
+        run: uv run python -m riq_eval.scorecard || true   # exit 2 = invalid run; the gate below fails it
+      - name: Eval gate (baseline + thresholds)
+        if: steps.ready.outputs.run == 'true'
+        working-directory: eval
+        run: uv run python -m riq_eval.compare
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.ready.outputs.run == 'true'
+        with:
+          name: scorecard
+          path: eval/reports/

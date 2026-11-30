@@ -4,10 +4,9 @@ from collections import Counter
 from datetime import date
 from decimal import Decimal
 
+import plant
 import psycopg
 import pytest
-
-import plant
 import seed
 from tests.conftest import FAKE_CONTACT
 

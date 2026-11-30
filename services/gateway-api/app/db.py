@@ -12,14 +12,30 @@ from pgvector.psycopg import register_vector
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
-
 from riq_pipeline.dedup import CaseRef
+
+APPROVED = {"approved", "edited_and_approved"}
+# Customer-facing status (the "My complaints" page and the status endpoint).
+PUBLIC_STATUS = {"received": "Registered", "processing": "In progress", "awaiting_approval": "In progress",
+                 "needs_human": "In progress", "escalated": "In progress", "approved": "Resolved",
+                 "edited_and_approved": "Resolved"}
+STATUS_KIND = {"Registered": "status_registered", "In progress": "status_in_progress", "Resolved": "status_resolved"}
+STATUS_TEXT = {
+    "status_registered": "ResolveIQ: your complaint {case_id} is registered. We will update you here.",
+    "status_in_progress": "ResolveIQ: we are working on complaint {case_id}.",
+    "status_resolved": "ResolveIQ: complaint {case_id} is resolved. Our reply has been sent to your email.",
+}
+
+
+def status_text(kind: str, case_id: str) -> str:
+    return STATUS_TEXT[kind].format(case_id=case_id)
+
 
 STATUS_ACTIONS = {"awaiting_approval", "needs_human", "approved", "edited_and_approved", "escalated"}
 JSON_COLUMNS = {"classification", "dedup", "verified", "retrieval", "draft", "needs_human_reasons",
-                "txn_refs", "redaction_counts"}
+                "txn_refs", "redaction_counts", "dedup_facts"}
 PLAIN_COLUMNS = {"status", "rbi_category", "urgency", "final_reply", "decided_by", "decided_at"}
-NOT_AUDITED = {"embedding"}  # vectors are noise in an audit trail
+NOT_AUDITED = {"embedding", "dedup_facts"}  # vectors and hashes are noise in an audit trail
 # Verify's facts give the list its "age vs RBI deadline" columns (computed by code in Verify).
 VERIFY_COLUMNS = ("verified->>'mistake_type' AS mistake_type, (verified->>'deadline')::date AS rbi_deadline, "
                   "(verified->>'delay_days')::int AS delay_days")
@@ -58,8 +74,12 @@ class CaseRepo:
                                 "WHERE client = %s AND key = %s", (client, key)).fetchone()
 
     def create_case(self, client: str, key: str, body_sha256: str, customer_id: int, txn_ref: str | None,
-                    redacted_text: str, redaction_counts: dict) -> tuple[str, bool]:
-        """Create a case and its idempotency key in one transaction. Returns (case_id, created)."""
+                    redacted_text: str, redaction_counts: dict,
+                    dedup_facts: dict | None = None) -> tuple[str, bool]:
+        """Create a case and its idempotency key in one transaction. Returns (case_id, created).
+
+        dedup_facts is stored here, at intake, so a re-filing that arrives seconds later
+        already sees this case's facts (storing them in the pipeline's dedup step raced)."""
         with self.pool.connection() as conn:
             try:
                 with conn.transaction():
@@ -67,15 +87,17 @@ class CaseRepo:
                     case_id = f"RIQ-{n}"
                     conn.execute(
                         "INSERT INTO riq.cases (case_id, customer_id, txn_ref, source_client, status, "
-                        "redacted_text, redaction_counts, txn_refs) VALUES (%s,%s,%s,%s,'received',%s,%s,%s)",
+                        "redacted_text, redaction_counts, txn_refs, dedup_facts) "
+                        "VALUES (%s,%s,%s,%s,'received',%s,%s,%s,%s)",
                         (case_id, customer_id, txn_ref, client, redacted_text, Jsonb(redaction_counts),
-                         Jsonb([txn_ref] if txn_ref else [])))
+                         Jsonb([txn_ref] if txn_ref else []), None if dedup_facts is None else Jsonb(dedup_facts)))
                     conn.execute("INSERT INTO riq.idempotency_keys (client, key, body_sha256, case_id) "
                                  "VALUES (%s,%s,%s,%s)", (client, key, body_sha256, case_id))
                     self._audit(conn, case_id, f"bank:{client}", "received", None,
                                 {"customer_id": customer_id, "txn_ref": txn_ref,
                                  "redaction_counts": redaction_counts})
                     self._audit(conn, case_id, "system", "redacted", None, {"redaction_counts": redaction_counts})
+                    self._status_message(conn, case_id, "received")
                 return case_id, True
             except psycopg.errors.UniqueViolation:  # same key raced in from another request
                 row = self.find_idempotent(client, key)
@@ -111,6 +133,21 @@ class CaseRepo:
                 after["decision"] = {k: v for k, v in decision.items() if k != "body"} | (
                     {"body_chars": len(decision["body"])} if decision.get("body") else {})
             self._audit(conn, case_id, actor, action, {c: before.get(c) for c in audited} or None, after)
+            if changes.get("status") in APPROVED:  # same transaction as the approval: never lost
+                conn.execute("INSERT INTO riq.outbox (case_id, kind, channel) VALUES (%s, 'customer_reply', 'email'), "
+                             "(%s, 'bank_webhook', 'webhook') ON CONFLICT (case_id, kind, channel) DO NOTHING",
+                             (case_id, case_id))
+            if changes.get("status"):
+                self._status_message(conn, case_id, changes["status"])
+
+    @staticmethod
+    def _status_message(conn: psycopg.Connection, case_id: str, status: str) -> None:
+        """One simulated-SMS status message per public status (Registered / In progress /
+        Resolved), written in the same transaction as the change; the unique key makes it once."""
+        kind = STATUS_KIND.get(PUBLIC_STATUS.get(status, ""))
+        if kind:
+            conn.execute("INSERT INTO riq.outbox (case_id, kind, channel) VALUES (%s, %s, 'inbox') "
+                         "ON CONFLICT (case_id, kind, channel) DO NOTHING", (case_id, kind))
 
     @staticmethod
     def _db_value(column: str, value: Any) -> Any:
@@ -125,6 +162,35 @@ class CaseRepo:
         conn.execute("INSERT INTO riq.audit_log (case_id, actor, action, before, after) VALUES (%s,%s,%s,%s,%s)",
                      (case_id, actor, action, None if before is None else Jsonb(_jsonable(before)),
                       None if after is None else Jsonb(_jsonable(after))))
+
+    # ---------- outbox ----------
+
+    def outbox_rows(self, case_id: str, kind: str | None = None) -> list[dict]:
+        with self.pool.connection() as conn:
+            return conn.execute("SELECT id, case_id, kind, channel, status, attempts, last_error, sent_at "
+                                "FROM riq.outbox WHERE case_id = %s AND (%s::text IS NULL OR kind = %s) ORDER BY id",
+                                (case_id, kind, kind)).fetchall()
+
+    def status_views(self, customer_id: int | None = None, case_id: str | None = None,
+                     limit: int = 50) -> list[dict]:
+        """Customer-safe view: public status and the status messages already delivered.
+        No complaint text, amounts or reply body."""
+        with self.pool.connection() as conn:
+            cases = conn.execute(
+                "SELECT case_id, status, created_at, updated_at FROM riq.cases "
+                "WHERE (%s::bigint IS NULL OR customer_id = %s) AND (%s::text IS NULL OR case_id = %s) "
+                "ORDER BY created_at DESC LIMIT %s", (customer_id, customer_id, case_id, case_id, limit)).fetchall()
+            ids = [c["case_id"] for c in cases]
+            msgs = conn.execute("SELECT case_id, kind, sent_at FROM riq.outbox WHERE case_id = ANY(%s) "
+                                "AND channel = 'inbox' AND status = 'logged' ORDER BY id", (ids,)).fetchall()
+        by_case: dict[str, list[dict]] = {}
+        for m in msgs:
+            by_case.setdefault(m["case_id"], []).append(
+                {"status": next(k for k, v in STATUS_KIND.items() if v == m["kind"]),
+                 "text": status_text(m["kind"], m["case_id"]), "at": m["sent_at"]})
+        return [{"case_id": c["case_id"], "status": PUBLIC_STATUS.get(c["status"], "In progress"),
+                 "filed_at": c["created_at"], "updated_at": c["updated_at"],
+                 "messages": by_case.get(c["case_id"], [])} for c in cases]
 
     # ---------- reads ----------
 
@@ -149,10 +215,15 @@ class CaseRepo:
 
     def earlier_cases(self, customer_id: int, exclude_case_id: str) -> list[CaseRef]:
         with self.pool.connection() as conn:
-            rows = conn.execute("SELECT case_id, customer_id, txn_refs, created_at, embedding FROM riq.cases "
-                                "WHERE customer_id = %s AND case_id <> %s ORDER BY created_at DESC LIMIT 200",
-                                (customer_id, exclude_case_id)).fetchall()
+            rows = conn.execute("SELECT case_id, customer_id, txn_refs, created_at, embedding, dedup_facts FROM riq.cases "
+                                "WHERE customer_id = %s AND case_id <> %s "
+                                # only cases filed before this one: with a queue, a later re-filing can
+                                # exist before this case runs, and must not make the original the "duplicate"
+                                "AND created_at < (SELECT created_at FROM riq.cases WHERE case_id = %s) "
+                                "ORDER BY created_at DESC LIMIT 200",
+                                (customer_id, exclude_case_id, exclude_case_id)).fetchall()
         return [CaseRef(case_id=r["case_id"], customer_id=r["customer_id"], txn_refs=r["txn_refs"] or [],
                         created_at=r["created_at"],
-                        embedding=None if r["embedding"] is None else list(r["embedding"].to_list()))
+                        embedding=None if r["embedding"] is None else list(r["embedding"].to_list()),
+                        facts=r["dedup_facts"])
                 for r in rows]

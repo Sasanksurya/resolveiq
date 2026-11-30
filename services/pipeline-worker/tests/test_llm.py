@@ -4,7 +4,6 @@ from types import SimpleNamespace
 
 import pytest
 from pydantic import BaseModel
-
 from riq_pipeline.llm import DATA_RULE, GroqLLM, LLMFailed, wrap_complaint
 from riq_pipeline.redact import RedactedText
 

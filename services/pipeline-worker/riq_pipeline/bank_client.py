@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from types import TracebackType
 
 import httpx
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from riq_pipeline.config import load_env
 from riq_pipeline.schemas import Customer, Transaction, TransactionPage
@@ -34,6 +34,13 @@ class BankUnavailable(BankError):
 
 class BankBadResponse(BankError):
     """The bank answered, but not with what we expected (other 4xx, bad JSON or shape)."""
+
+
+class CustomerContact(BaseModel):
+    """Only the contact field of /customers/{id}; the pipeline's Customer model leaves it out on purpose."""
+
+    model_config = ConfigDict(extra="ignore")
+    email: str | None = None
 
 
 class BankClient:
@@ -67,6 +74,10 @@ class BankClient:
 
     def get_transaction(self, txn_ref: str) -> Transaction:
         return self._get(f"/transactions/{txn_ref}", Transaction)
+
+    def get_contact(self, customer_id: int) -> str | None:
+        """The customer's email, used only to deliver an approved reply (never stored by ResolveIQ)."""
+        return self._get(f"/customers/{customer_id}", CustomerContact).email
 
     def iter_transactions(self, account_id: int) -> Iterator[Transaction]:
         """Every transaction on an account, newest first, fetched page by page."""

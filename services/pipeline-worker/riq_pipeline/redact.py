@@ -21,11 +21,16 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import NewType
 
-from presidio_analyzer import (AnalyzerEngine, EntityRecognizer, Pattern, PatternRecognizer,
-                               RecognizerRegistry, RecognizerResult)
+from presidio_analyzer import (
+    AnalyzerEngine,
+    EntityRecognizer,
+    Pattern,
+    PatternRecognizer,
+    RecognizerRegistry,
+    RecognizerResult,
+)
 from presidio_analyzer.nlp_engine import NlpArtifacts, NlpEngineProvider
-from presidio_analyzer.predefined_recognizers import (CreditCardRecognizer, EmailRecognizer,
-                                                      SpacyRecognizer)
+from presidio_analyzer.predefined_recognizers import CreditCardRecognizer, EmailRecognizer, SpacyRecognizer
 
 from riq_pipeline.signals import Span, protected_spans
 

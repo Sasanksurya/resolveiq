@@ -1,6 +1,8 @@
 """LLM calls: JSON mode, Pydantic validation, one retry per model, then a fallback chain.
 
 Chain: GROQ_MODEL -> GROQ_FALLBACK_MODEL -> (optional local Ollama) -> ManualReplyNeeded.
+In from_env() every model sits behind a circuit breaker (reliability.BreakerLLM), so a
+provider that keeps failing is skipped at once for LLM_BREAKER_RESET_S seconds.
 Each model gets a GROQ_TIMEOUT_S timeout (default 10 s) and one retry; when it
 still fails, the next model is tried. When every model fails, ManualReplyNeeded
 is raised and the case goes to a human ("needs manual reply").
@@ -28,9 +30,16 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from riq_pipeline.config import load_env
+from riq_pipeline.metrics import counter, histogram
 from riq_pipeline.redact import RedactedText
 
 log = logging.getLogger(__name__)
+LLM_FALLBACKS = counter("riq_llm_fallbacks_total", "A model in the LLM chain failed and the next one was tried",
+                        ["failed_model"])
+LLM_ALL_FAILED = counter("riq_llm_all_failed_total", "Every model in the chain failed: manual reply needed")
+LLM_SECONDS = histogram("riq_llm_call_duration_seconds", "LLM call latency per attempt", ["model", "outcome"],
+                        buckets=(0.1, 0.25, 0.5, 1, 2, 3, 5, 8, 10, 15, 20, 30))
+LLM_TOKENS = counter("riq_llm_tokens_total", "LLM tokens (provider-reported, else estimated)", ["model", "direction"])
 
 DEFAULT_MODEL = "qwen/qwen3.8-27b"
 DEFAULT_FALLBACK_MODEL = "openai/gpt-oss-20b"
@@ -79,15 +88,42 @@ def build_messages(system: str, complaint: RedactedText, schema: type[BaseModel]
     ]
 
 
-def _log_attempt(model: str, attempt: int, outcome: str, started: float, detail: str = "") -> None:
-    log.info(json.dumps({"event": "llm_call", "model": model, "attempt": attempt, "outcome": outcome,
-                         "latency_ms": round((time.monotonic() - started) * 1000), "detail": detail[:300]}))
+def prompt_meta(system: str) -> dict:
+    """Prompt id/version/sha when `system` is a versioned PromptText (prompts.py), else unversioned."""
+    return {"prompt_id": getattr(system, "prompt_id", None), "prompt_version": getattr(system, "prompt_version", None),
+            "prompt_sha": getattr(system, "prompt_sha", None)}
+
+
+def estimate_tokens(text: str) -> int:
+    return max(1, len(text) // 4)  # ~4 characters per token: used only when the provider reports none
+
+
+def _log_attempt(model: str, attempt: int, outcome: str, started: float, detail: str = "",
+                 system: str = "", usage: dict | None = None) -> None:
+    """One structured line per LLM attempt: prompt version, model, tokens, latency, outcome."""
+    event = {"event": "llm_call", "model": model, **prompt_meta(system), "attempt": attempt, "outcome": outcome,
+             "latency_ms": round((time.monotonic() - started) * 1000),
+             "tokens_in": (usage or {}).get("in"), "tokens_out": (usage or {}).get("out"),
+             "tokens_estimated": (usage or {}).get("estimated", False), "detail": detail[:300]}
+    log.info(json.dumps(event))
+    _record_metrics(event)
+    from riq_pipeline.tracing import record_llm_call  # optional Langfuse export (off by default)
+
+    record_llm_call(event)
+
+
+def _record_metrics(event: dict) -> None:
+    LLM_SECONDS.observe(event["latency_ms"] / 1000, model=event["model"], outcome=event["outcome"])
+    for direction, key in (("in", "tokens_in"), ("out", "tokens_out")):
+        if event.get(key):
+            LLM_TOKENS.inc(event[key], model=event["model"], direction=direction)
 
 
 class _JsonModel:
     """One model: ask, validate, retry once with the error, else LLMFailed."""
 
     name = "base"
+    last_usage: dict | None = None  # tokens of the last completion: {"in", "out", "estimated"}
 
     def ask[M: BaseModel](self, system: str, complaint: RedactedText, schema: type[M],
                           context: str = "") -> M:
@@ -95,23 +131,27 @@ class _JsonModel:
         last_error = ""
         for attempt in (1, 2):
             started = time.monotonic()
+            self.last_usage = None
             try:
                 raw = self._complete(messages)
             except Exception as exc:  # timeout, rate limit, network: one retry, then give up
                 last_error = f"call failed: {type(exc).__name__}: {exc}"
-                _log_attempt(self.name, attempt, "call_failed", started, last_error)
+                _log_attempt(self.name, attempt, "call_failed", started, last_error, system)
                 continue
+            usage = self.last_usage or {"in": estimate_tokens("".join(m["content"] for m in messages)),
+                                        "out": estimate_tokens(raw), "estimated": True}
+            self.last_usage = usage
             try:
                 answer = schema.model_validate_json(raw)
             except ValidationError as exc:
                 last_error = f"invalid reply: {exc.errors(include_url=False)}"
-                _log_attempt(self.name, attempt, "invalid", started, last_error)
+                _log_attempt(self.name, attempt, "invalid", started, last_error, system, usage)
                 messages = messages + [
                     {"role": "assistant", "content": raw},
                     {"role": "user", "content": f"That reply was invalid: {last_error}. "
                                                 "Reply again with JSON matching the schema."}]
                 continue
-            _log_attempt(self.name, attempt, "ok", started)
+            _log_attempt(self.name, attempt, "ok", started, system=system, usage=usage)
             return answer
         raise LLMFailed(f"{self.name}: {last_error}")
 
@@ -131,6 +171,9 @@ class GroqLLM(_JsonModel):
     def _complete(self, messages: list[dict]) -> str:
         reply = self.client.chat.completions.create(
             model=self.model, temperature=0, response_format={"type": "json_object"}, messages=messages)
+        u = getattr(reply, "usage", None)
+        if u is not None and getattr(u, "prompt_tokens", None) is not None:
+            self.last_usage = {"in": u.prompt_tokens, "out": u.completion_tokens, "estimated": False}
         return reply.choices[0].message.content or ""
 
 
@@ -147,7 +190,10 @@ class OllamaLLM(_JsonModel):
                                                       "format": "json", "stream": False,
                                                       "options": {"temperature": 0}})
         response.raise_for_status()
-        return response.json()["message"]["content"]
+        body = response.json()
+        if "prompt_eval_count" in body:
+            self.last_usage = {"in": body["prompt_eval_count"], "out": body.get("eval_count"), "estimated": False}
+        return body["message"]["content"]
 
 
 class LLMChain:
@@ -159,10 +205,15 @@ class LLMChain:
         self.models = list(models)
         self.name = " -> ".join(m.name for m in self.models)
         self.last_model: str | None = None  # which model produced the last answer
+        self.last_usage: dict | None = None
 
     @classmethod
     def from_env(cls) -> LLMChain:
         load_env()
+        if os.environ.get("LLM_PROVIDER", "groq").strip().lower() == "mock":
+            from riq_pipeline.mock_llm import MockLLM  # offline, no API key (Kubernetes / demos)
+
+            return cls([MockLLM()])
         client = _groq_client()
         models: list[StructuredLLM] = [
             GroqLLM(client, os.environ.get("GROQ_MODEL") or DEFAULT_MODEL),
@@ -171,7 +222,9 @@ class LLMChain:
         if os.environ.get("OLLAMA_ENABLED", "0") == "1":
             models.append(OllamaLLM(os.environ.get("OLLAMA_URL") or DEFAULT_OLLAMA_URL,
                                     os.environ.get("OLLAMA_MODEL") or DEFAULT_OLLAMA_MODEL, _timeout()))
-        return cls(models)
+        from riq_pipeline.reliability import BreakerLLM  # late import: reliability imports this module
+
+        return cls([BreakerLLM(m) for m in models])
 
     def ask[M: BaseModel](self, system: str, complaint: RedactedText, schema: type[M],
                           context: str = "") -> M:
@@ -182,11 +235,20 @@ class LLMChain:
             except LLMFailed as exc:
                 errors.append(str(exc))
                 log.warning(json.dumps({"event": "llm_fallback", "failed_model": model.name}))
+                LLM_FALLBACKS.inc(failed_model=model.name)
                 continue
             self.last_model = model.name
+            self.last_usage = _usage_of(model)
             return answer
         self.last_model = None
+        self.last_usage = None
+        LLM_ALL_FAILED.inc()
         raise ManualReplyNeeded(errors)
+
+
+def _usage_of(model) -> dict | None:
+    inner = getattr(model, "inner", model)  # BreakerLLM wraps the real model
+    return getattr(inner, "last_usage", None)
 
 
 def _timeout() -> float:

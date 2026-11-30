@@ -1,5 +1,4 @@
 import pandas as pd
-
 from ml_service.tracking import as_texts
 
 

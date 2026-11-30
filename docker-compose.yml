@@ -68,6 +68,8 @@ services:
         condition: service_healthy
       ml-service:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       # Logs in as the app role created by `uv run python -m app.migrate`, never as admin.
       APP_DATABASE_URL: postgresql://${RIQ_APP_DB_USER:?set RIQ_APP_DB_USER in .env}:${RIQ_APP_DB_PASSWORD:?set RIQ_APP_DB_PASSWORD in .env}@db:5432/${POSTGRES_DB}
@@ -88,16 +90,189 @@ services:
       GROQ_TIMEOUT_S: ${GROQ_TIMEOUT_S:-10}
       CLASSIFIER_CONFIDENCE_THRESHOLD: ${CLASSIFIER_CONFIDENCE_THRESHOLD:-0.75}
       DEDUP_WINDOW_DAYS: ${DEDUP_WINDOW_DAYS:-7}
-      DEDUP_SIM_THRESHOLD: ${DEDUP_SIM_THRESHOLD:-0.85}
+      DEDUP_SIM_THRESHOLD: ${DEDUP_SIM_THRESHOLD:-0.81}
+      # Hybrid de-dup hashes identifiers with this key (must match what earlier cases were stored with).
+      DEDUP_HASH_KEY: ${DEDUP_HASH_KEY:-}
       RETRIEVE_TOP_K: ${RETRIEVE_TOP_K:-3}
       REFUND_CREDIT_DAYS: ${REFUND_CREDIT_DAYS:-1}
       # Empty = today in IST. Set 2026-11-28 to match the mock bank's answer key.
       VERIFY_AS_OF_DATE: ${VERIFY_AS_OF_DATE:-}
       RATE_LIMIT_COMPLAINTS: ${RATE_LIMIT_COMPLAINTS:-30/minute}
       RATE_LIMIT_LOGIN: ${RATE_LIMIT_LOGIN:-5/minute}
+      # Stage 6: new cases go on the Redis queue and the pipeline-worker runs them.
+      REDIS_URL: redis://redis:6379/0
+      LLM_BREAKER_FAILURES: ${LLM_BREAKER_FAILURES:-3}
+      LLM_BREAKER_RESET_S: ${LLM_BREAKER_RESET_S:-60}
+      BANK_BREAKER_FAILURES: ${BANK_BREAKER_FAILURES:-3}
+      BANK_BREAKER_RESET_S: ${BANK_BREAKER_RESET_S:-30}
+      OLLAMA_ENABLED: ${OLLAMA_ENABLED:-0}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      # Stage 9: GET /metrics reports open cases past the RBI deadline
+      RBI_RESOLUTION_DAYS: ${RBI_RESOLUTION_DAYS:-30}
+      RBI_AT_RISK_DAYS: ${RBI_AT_RISK_DAYS:-25}
     ports:
       - "127.0.0.1:${GATEWAY_PORT:-8000}:8000"
+
+  pipeline-worker:
+    # Same image as the gateway: runs queued cases, sends the outbox (customer emails),
+    # and emails ALERT_EMAIL when a job is dead-lettered. Kill it mid-case and the case
+    # resumes from its LangGraph checkpoint when it comes back.
+    build:
+      context: .
+      dockerfile: services/gateway-api/Dockerfile
+    container_name: resolveiq-pipeline-worker
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker"]
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mock-bank:
+        condition: service_healthy
+      ml-service:
+        condition: service_healthy
+    environment:
+      APP_DATABASE_URL: postgresql://${RIQ_APP_DB_USER}:${RIQ_APP_DB_PASSWORD}@db:5432/${POSTGRES_DB}
+      REDIS_URL: redis://redis:6379/0
+      QUEUE_MAX_ATTEMPTS: ${QUEUE_MAX_ATTEMPTS:-5}
+      QUEUE_LEASE_S: ${QUEUE_LEASE_S:-300}
+      OUTBOX_MAX_ATTEMPTS: ${OUTBOX_MAX_ATTEMPTS:-5}
+      MOCK_BANK_URL: http://mock-bank:8000
+      ML_SERVICE_URL: http://ml-service:8000
+      ML_SERVICE_TIMEOUT_S: ${ML_SERVICE_TIMEOUT_S:-30}
+      GROQ_API_KEY: ${GROQ_API_KEY:?set GROQ_API_KEY in .env}
+      GROQ_MODEL: ${GROQ_MODEL:-qwen/qwen3.8-27b}
+      GROQ_FALLBACK_MODEL: ${GROQ_FALLBACK_MODEL:-openai/gpt-oss-20b}
+      GROQ_TIMEOUT_S: ${GROQ_TIMEOUT_S:-10}
+      OLLAMA_ENABLED: ${OLLAMA_ENABLED:-0}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      LLM_BREAKER_FAILURES: ${LLM_BREAKER_FAILURES:-3}
+      LLM_BREAKER_RESET_S: ${LLM_BREAKER_RESET_S:-60}
+      BANK_BREAKER_FAILURES: ${BANK_BREAKER_FAILURES:-3}
+      BANK_BREAKER_RESET_S: ${BANK_BREAKER_RESET_S:-30}
+      CLASSIFIER_CONFIDENCE_THRESHOLD: ${CLASSIFIER_CONFIDENCE_THRESHOLD:-0.75}
+      DEDUP_WINDOW_DAYS: ${DEDUP_WINDOW_DAYS:-7}
+      DEDUP_SIM_THRESHOLD: ${DEDUP_SIM_THRESHOLD:-0.81}
+      DEDUP_HASH_KEY: ${DEDUP_HASH_KEY:-}
+      RETRIEVE_TOP_K: ${RETRIEVE_TOP_K:-3}
+      REFUND_CREDIT_DAYS: ${REFUND_CREDIT_DAYS:-1}
+      VERIFY_AS_OF_DATE: ${VERIFY_AS_OF_DATE:-}
+      # Email only (Telegram is optional and disabled). test = allowlisted addresses only.
+      NOTIFY_MODE: ${NOTIFY_MODE:-console}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_APP_PASSWORD: ${SMTP_APP_PASSWORD:-}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_FROM: ${SMTP_FROM:-}
+      ALLOWED_EMAILS: ${ALLOWED_EMAILS:-}
+      ALERT_EMAIL: ${ALERT_EMAIL:-}
+      # Stage 9: GET /metrics and POST /alerts (Alertmanager -> email) on 9101, inside the network only
+      METRICS_PORT: "9101"
+      ALERT_WEBHOOK_TOKEN: ${ALERT_WEBHOOK_TOKEN:-}
+
+  redis:
+    # Job queue for the pipeline (Stage 6). Append-only file so queued jobs survive a restart.
+    image: redis:7.4-alpine
+    container_name: resolveiq-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ---------- Stage 9: monitoring (off by default) ----------
+  #   docker compose --profile monitoring up -d
+  # Grafana http://127.0.0.1:3000 (admin / GRAFANA_ADMIN_PASSWORD), Prometheus :9090, Alertmanager :9093.
+  # About 250 MB of RAM in total; memory limits keep it there.
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d",
+              "--storage.tsdb.retention.size=512MB", "--web.enable-lifecycle"]
+    volumes:
+      - ./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/monitoring/rules:/etc/prometheus/rules:ro
+      # targets/compose scrapes the compose services; the Stage 9 gate points this at targets/host
+      - ${PROMETHEUS_TARGETS_DIR:-./deploy/monitoring/targets/compose}:/etc/prometheus/targets:ro
+      - promdata:/prometheus
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    mem_limit: 256m
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    profiles: [monitoring]
+    restart: unless-stopped
+    # Alertmanager can't read env vars in its config, so the URL and token are written to files first.
+    entrypoint: ["/bin/sh", "-c", "mkdir -p /tmp/alertmanager && printf %s \"$$ALERT_WEBHOOK_URL\" > /tmp/alertmanager/webhook_url && printf %s \"$$ALERT_WEBHOOK_TOKEN\" > /tmp/alertmanager/webhook_token && exec /bin/alertmanager --config.file=/etc/alertmanager/alertmanager.yml --storage.path=/alertmanager"]
+    environment:
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-http://pipeline-worker:9101/alerts}
+      ALERT_WEBHOOK_TOKEN: ${ALERT_WEBHOOK_TOKEN:-}   # empty: the webhook refuses every alert
+    volumes:
+      - ./deploy/monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports:
+      - "127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"
+    mem_limit: 64m
+
+  grafana:
+    image: grafana/grafana-oss:12.1.1
+    profiles: [monitoring]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}   # set it in .env
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/resolveiq.json
+    volumes:
+      - ./deploy/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    mem_limit: 256m
+
+  # ---------- Stage 9: nightly backup (off by default) ----------
+  #   docker compose --profile backup up -d db-backup
+  # Dumps once a day in hour BACKUP_HOUR_UTC (20 = 01:30-02:30 IST) and keeps
+  # BACKUP_RETENTION_DAYS days in BACKUP_DIR. Test a restore with scripts/restore_drill.sh.
+  db-backup:
+    image: pgvector/pgvector:pg17      # same image as db: pg_dump matches the server
+    profiles: [backup]
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["sh", "/scripts/nightly.sh"]
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+      BACKUP_DIR: /backups
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-7}
+      BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-20}
+    volumes:
+      - ./scripts/backup:/scripts:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+    mem_limit: 128m
 
 volumes:
   pgdata:
   hf-cache:
+  redisdata:
+  promdata:
+  grafanadata:

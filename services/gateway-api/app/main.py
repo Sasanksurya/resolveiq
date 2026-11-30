@@ -4,9 +4,13 @@ Bank side (X-API-Key):   POST /v1/complaints  (Idempotency-Key header, 202 + cas
 Console side (JWT):      GET /v1/cases, GET /v1/cases/{id},
                          POST /v1/cases/{id}/approve | edit | escalate
                          POST /v1/auth/login
-Ops:                     GET /health, OpenAPI at /docs
+Ops:                     GET /health, GET /metrics (Prometheus), OpenAPI at /docs
+
+Every response for a case carries X-Correlation-ID (the case id); log lines carry it too.
 
 Complaint text is redacted here, before it is stored or the pipeline sees it.
+With REDIS_URL set, a new case is put on the Redis queue (only its id) and the
+pipeline-worker process runs it (`python -m app.worker`); otherwise it runs in-process.
 """
 
 from __future__ import annotations
@@ -18,7 +22,12 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, status
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
+from riq_pipeline import guardrails
+from riq_pipeline.dedup_facts import extract_facts
+from riq_pipeline.guardrails import DraftFacts
+from riq_pipeline.logjson import set_correlation_id
+from riq_pipeline.redact import redact
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
@@ -27,12 +36,21 @@ from app import auth
 from app.auth import User, require_bank_client, require_user
 from app.config import Settings, get_settings
 from app.db import CaseRepo, make_checkpointer_pool, make_pool
-from app.models import (CaseDetail, CaseSummary, ComplaintAccepted, ComplaintIn, DecisionOut, EditIn,
-                        EscalateIn, LoginIn, Status, Token)
+from app.models import (
+    CaseDetail,
+    CaseStatus,
+    CaseSummary,
+    ComplaintAccepted,
+    ComplaintIn,
+    DecisionOut,
+    EditIn,
+    EscalateIn,
+    LoginIn,
+    Status,
+    Token,
+)
+from app.observability import COMPLAINTS, HEADER, instrument, register_ops_gauges
 from app.runner import NotWaiting, Pipeline
-from riq_pipeline import guardrails
-from riq_pipeline.guardrails import DraftFacts
-from riq_pipeline.redact import redact
 
 log = logging.getLogger(__name__)
 
@@ -50,11 +68,28 @@ def build_pipeline(settings: Settings, repo: CaseRepo, checkpointer) -> Pipeline
     from riq_pipeline.bank_client import BankClient
     from riq_pipeline.llm import LLMChain
     from riq_pipeline.ml_client import MLClient
+    from riq_pipeline.reliability import RetryingBank
 
-    return Pipeline(repo, BankClient.from_env(), MLClient.from_env(), LLMChain.from_env(), checkpointer)
+    return Pipeline(repo, RetryingBank(BankClient.from_env()), MLClient.from_env(), LLMChain.from_env(), checkpointer)
 
 
-def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline) -> FastAPI:
+def build_queue(settings: Settings):
+    """The pipeline job queue, or None (run in-process) when REDIS_URL is not set."""
+    if not settings.redis_url:
+        return None
+    import redis
+    from riq_pipeline.jobqueue import JobQueue
+
+    return JobQueue(redis.Redis.from_url(settings.redis_url, decode_responses=True), "pipeline")
+
+
+def enqueue_case(queue, case_id: str) -> None:
+    """One job per case: the idempotency key makes a repeated enqueue a no-op."""
+    queue.enqueue({"case_id": case_id}, idempotency_key=f"case:{case_id}")
+
+
+def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline,
+               queue_factory=build_queue) -> FastAPI:
     settings = settings or get_settings()
     limiter = Limiter(key_func=_api_key_or_ip)
 
@@ -68,6 +103,8 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
         try:
             app.state.repo = CaseRepo(pool)
             app.state.pipeline = pipeline_factory(settings, app.state.repo, PostgresSaver(cp_pool))
+            app.state.queue = queue_factory(settings)
+            register_ops_gauges(app.state.repo, app.state.queue)
             yield
         finally:
             cp_pool.close()
@@ -76,8 +113,10 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
     app = FastAPI(title="ResolveIQ Gateway", version="0.1.0", lifespan=lifespan,
                   description="Complaint intake for banks, and the analyst case API. Simulated data only.")
     app.state.settings = settings
+    app.state.queue = None
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    instrument(app, "gateway-api")  # GET /metrics, request metrics, X-Correlation-ID
 
     def repo_of(request: Request) -> CaseRepo:
         return request.app.state.repo
@@ -97,7 +136,7 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
 
     @app.post("/v1/complaints", status_code=status.HTTP_202_ACCEPTED, response_model=ComplaintAccepted)
     @limiter.limit(settings.rate_complaints)
-    def file_complaint(request: Request, body: ComplaintIn, background: BackgroundTasks,
+    def file_complaint(request: Request, response: Response, body: ComplaintIn, background: BackgroundTasks,
                        client: Annotated[str, Depends(require_bank_client)],
                        idempotency_key: Annotated[str, Header(min_length=8, max_length=128)]) -> ComplaintAccepted:
         repo, digest = repo_of(request), body_hash(body)
@@ -105,19 +144,51 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
         if seen:
             return _replay(repo, seen, digest)
         redacted = redact(body.text)
+        facts = extract_facts(body.text)  # raw text: ids are hashed, never stored as values
         case_id, created = repo.create_case(client, idempotency_key, digest, body.customer_id, body.txn_ref,
-                                            redacted.text, redacted.counts)
+                                            redacted.text, redacted.counts, facts.model_dump())
         if not created:
             return _replay(repo, repo.find_idempotent(client, idempotency_key), digest)
+        COMPLAINTS.inc()
+        set_correlation_id(case_id)  # the rest of this request's log lines name the case
+        response.headers[HEADER] = case_id
+        queue = request.app.state.queue
+        if queue is not None:
+            try:
+                enqueue_case(queue, case_id)
+                return ComplaintAccepted(case_id=case_id, status="received")
+            except Exception:  # noqa: BLE001 - Redis down: don't lose the case, run it in-process
+                log.exception("enqueue failed for %s; running in-process", case_id)
         case = repo.get(case_id)
         background.add_task(pipeline_of(request).start, case_id, body.customer_id, body.txn_ref, redacted.text,
-                            case["created_at"].isoformat())
+                            case["created_at"].isoformat(), facts.model_dump())
         return ComplaintAccepted(case_id=case_id, status="received")
+
+    @app.get("/v1/complaints/{case_id}/status", response_model=CaseStatus)
+    def complaint_status(case_id: str, request: Request,
+                         client: Annotated[str, Depends(require_bank_client)]) -> CaseStatus:
+        """Customer-safe status (Registered / In progress / Resolved) and the status messages sent."""
+        views = repo_of(request).status_views(case_id=case_id, limit=1)
+        if not views:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "case not found")
+        return CaseStatus(**views[0])
+
+    @app.get("/v1/customers/{customer_id}/complaints", response_model=list[CaseStatus])
+    def customer_complaints(customer_id: int, request: Request,
+                            client: Annotated[str, Depends(require_bank_client)]) -> list[CaseStatus]:
+        """The "My complaints" page: one customer's cases, newest first."""
+        return [CaseStatus(**v) for v in repo_of(request).status_views(customer_id=customer_id)]
 
     def _replay(repo: CaseRepo, seen: dict, digest: str) -> ComplaintAccepted:
         if seen["body_sha256"] != digest:
             raise HTTPException(status.HTTP_409_CONFLICT, "Idempotency-Key was already used with a different body")
         case = repo.get(seen["case_id"])
+        queue = app.state.queue
+        if case["status"] == "received" and queue is not None:
+            try:  # covers a crash between saving the case and enqueueing it; a no-op otherwise
+                enqueue_case(queue, seen["case_id"])
+            except Exception:  # noqa: BLE001
+                log.exception("re-enqueue failed for %s", seen["case_id"])
         return ComplaintAccepted(case_id=seen["case_id"], status=case["status"], duplicate_request=True)
 
     # ---------- console side ----------

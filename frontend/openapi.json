@@ -293,6 +293,50 @@
         "title": "CaseDetail",
         "type": "object"
       },
+      "CaseStatus": {
+        "description": "What a customer may see: no complaint text, amounts or reply body.",
+        "properties": {
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "filed_at": {
+            "format": "date-time",
+            "title": "Filed At",
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/StatusMessage"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "Registered",
+              "In progress",
+              "Resolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "status",
+          "filed_at",
+          "updated_at",
+          "messages"
+        ],
+        "title": "CaseStatus",
+        "type": "object"
+      },
       "CaseSummary": {
         "properties": {
           "case_id": {
@@ -936,6 +980,22 @@
             "title": "Kind",
             "type": "string"
           },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "similarity",
+                  "facts",
+                  "both"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
           "shared_txn_refs": {
             "items": {
               "type": "string"
@@ -1194,6 +1254,41 @@
           "score"
         ],
         "title": "RetrievedClause",
+        "type": "object"
+      },
+      "StatusMessage": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "status": {
+            "enum": [
+              "Registered",
+              "In progress",
+              "Resolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "text"
+        ],
+        "title": "StatusMessage",
         "type": "object"
       },
       "Token": {
@@ -1813,6 +1908,100 @@
           }
         ],
         "summary": "File Complaint"
+      }
+    },
+    "/v1/complaints/{case_id}/status": {
+      "get": {
+        "description": "Customer-safe status (Registered / In progress / Resolved) and the status messages sent.",
+        "operationId": "complaint_status_v1_complaints__case_id__status_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Complaint Status"
+      }
+    },
+    "/v1/customers/{customer_id}/complaints": {
+      "get": {
+        "description": "The \"My complaints\" page: one customer's cases, newest first.",
+        "operationId": "customer_complaints_v1_customers__customer_id__complaints_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "title": "Customer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CaseStatus"
+                  },
+                  "title": "Response Customer Complaints V1 Customers  Customer Id  Complaints Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Customer Complaints"
       }
     }
   }

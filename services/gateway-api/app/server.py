@@ -1,8 +1,8 @@
 """Entry point for uvicorn:  uvicorn app.server:app --port 8000"""
 
-import logging
+from riq_pipeline.logjson import setup_logging
 
 from app.main import create_app
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+setup_logging("gateway-api")
 app = create_app()

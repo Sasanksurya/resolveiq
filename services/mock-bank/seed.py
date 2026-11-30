@@ -30,9 +30,6 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import psycopg
-from faker import Faker
-from psycopg import sql
-
 from app.config import (
     DEFAULT_SCHEMA,
     ApiRole,
@@ -41,6 +38,8 @@ from app.config import (
     get_test_contact,
     validate_schema,
 )
+from faker import Faker
+from psycopg import sql
 
 SEED = 42
 N_CUSTOMERS = 200

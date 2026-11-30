@@ -3,11 +3,10 @@ In particular it has no access at all to the answer key in "<schema>_eval"."""
 
 import psycopg
 import pytest
-from fastapi.testclient import TestClient
-from psycopg import sql
-
 import seed
 from app.config import ApiRole
+from fastapi.testclient import TestClient
+from psycopg import sql
 
 
 def _answer_key(schema: str) -> sql.Composed:

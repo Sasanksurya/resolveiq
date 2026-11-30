@@ -1,0 +1,70 @@
+# promtool unit tests for the alert rules:
+#   docker run --rm --entrypoint promtool -v "$PWD/deploy/monitoring":/m:ro prom/prometheus:v3.5.0 \
+#     test rules /m/tests/resolveiq.rules.test.yml
+rule_files: [../rules/resolveiq.rules.yml]
+evaluation_interval: 15s
+
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'riq_dead_letter_size{queue="pipeline"}'
+        values: '0 0 1 1 1'
+      - series: 'riq_dead_letter_size{queue="outbox"}'
+        values: '0 0 0 0 0'
+      - series: 'riq_queue_jobs{state="ready"}'
+        values: '30x60'
+      - series: 'riq_http_requests_total{service="gateway-api",status="200"}'
+        values: '0+90x40'
+      - series: 'riq_http_requests_total{service="gateway-api",status="500"}'
+        values: '0+10x40'
+      - series: 'riq_llm_fallbacks_total{failed_model="qwen"}'
+        values: '0 2 4 6 8'
+      - series: 'riq_rbi_deadline_breaches'
+        values: '0 1'
+      - series: 'riq_rbi_deadline_at_risk'
+        values: '2x80'
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: DeadLetterNotEmpty
+        exp_alerts: []
+      - eval_time: 30s
+        alertname: DeadLetterNotEmpty
+        exp_alerts:
+          - exp_labels: {severity: critical, queue: pipeline}
+            exp_annotations:
+              summary: "1 item(s) on the pipeline dead-letter list"
+              description: "A case or message failed every retry and needs a person. The case is marked needs_human."
+              runbook: docs/runbooks/dead-letter.md
+      - eval_time: 9m
+        alertname: QueueBacklog
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: QueueBacklog
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "30 pipeline jobs waiting for 10 minutes"
+              description: "Workers are down, stuck or too few. Check the worker's up metric and logs."
+              runbook: docs/runbooks/dead-letter.md
+      - eval_time: 10m
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels: {severity: critical, service: gateway-api}
+            exp_annotations:
+              summary: "gateway-api: 10% of requests fail (5xx)"
+              runbook: docs/runbooks/db-restore.md
+      - eval_time: 1m
+        alertname: LLMFallbackSpike
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "8 LLM fallbacks in 15 minutes"
+              description: "The main model is failing or slow; replies come from the fallback (or a human)."
+              runbook: docs/runbooks/groq-outage.md
+      - eval_time: 15s
+        alertname: RBIDeadlineBreached
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "1 open case(s) older than 30 days"
+              description: "The customer may now go to the RBI Ombudsman (RB-IOS 2021). Resolve or escalate today."

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Sequence
+from collections.abc import Sequence
 
 import mlflow
 import pandas as pd
@@ -92,7 +92,8 @@ def metrics_row(name: str, truth: pd.DataFrame, pred: Sequence[str], **extra: ob
     }
 
 
-def results_rows(test: pd.DataFrame, llm_answers: dict[int, str], sample_size: int) -> list[dict]:
+def results_rows(test: pd.DataFrame, llm_answers: dict[int, str], sample_size: int,
+                 llm_tokens: dict[int, int] | None = None) -> list[dict]:
     """(a) and (b) on the full test set; then (c) and (a)/(b) on the rows (c) answered."""
     summary = load_summary()
     preds = {name: load_predictions(name) for name in TRAINED_MODELS if (PRED_DIR / f"{name}.csv").exists()}
@@ -103,13 +104,21 @@ def results_rows(test: pd.DataFrame, llm_answers: dict[int, str], sample_size: i
     if llm_answers:
         answered = test[test["complaint_id"].isin(llm_answers)]
         label = LLM_NAME if len(answered) == sample_size else f"{LLM_NAME} (partial {len(answered)}/{sample_size})"
-        rows.append(metrics_row(label, answered, [llm_answers[i] for i in answered["complaint_id"]]))
+        rows.append(metrics_row(label, answered, [llm_answers[i] for i in answered["complaint_id"]],
+                                tokens_per_complaint=mean_tokens(llm_tokens or {}, answered["complaint_id"])))
         rows += [metrics_row(f"{name} (same {len(answered)} rows)", answered, p.loc[answered["complaint_id"]])
                  for name, p in preds.items()]
     return rows
 
 
-HEADERS = ["model", "test_rows", "val_macro_f1", "test_macro_f1", "test_rbi_macro_f1", "test_accuracy", "fit_seconds"]
+def mean_tokens(tokens: dict[int, int], ids: Sequence[int]) -> float | None:
+    """Mean Groq tokens per complaint over the rows that recorded them (older cache rows didn't)."""
+    known = [tokens[i] for i in ids if i in tokens]
+    return sum(known) / len(known) if known else None
+
+
+HEADERS = ["model", "test_rows", "val_macro_f1", "test_macro_f1", "test_rbi_macro_f1", "test_accuracy",
+           "fit_seconds", "tokens_per_complaint"]
 
 
 def format_table(rows: list[dict]) -> str:
@@ -131,38 +140,44 @@ def _fmt(v: object) -> str:
 # ---------------------------------------------------------------- run
 
 
-def run_llm(test: pd.DataFrame) -> tuple[dict[int, str], str]:
-    """Answer the sample (resuming from cache). Returns (answers in the sample, status line)."""
+def run_llm(test: pd.DataFrame) -> tuple[dict[int, str], dict[int, int], str]:
+    """Answer the sample (resuming from cache). Returns (answers, tokens per answer, status line)."""
     key = groq_api_key()
     if not key:
-        return {}, "(c) Groq zero-shot: SKIPPED - GROQ_API_KEY is empty in .env"
+        return {}, {}, "(c) Groq zero-shot: SKIPPED - GROQ_API_KEY is empty in .env"
     sample = llm_sample(test)
     model = GroqZeroShot(key)
     cache = AnswerCache.for_model(model.model, LLM_CACHE_DIR)
     complete = model.answer_all(sample["complaint_id"].tolist(), sample["text"].tolist(), cache)
     answers = {i: cache.answers[i] for i in sample["complaint_id"] if i in cache}
+    tokens = {i: cache.tokens[i] for i in answers if i in cache.tokens}
     if complete:
-        _log_llm_run(model, sample, answers)
+        _log_llm_run(model, sample, answers, tokens)
         status = f"(c) Groq zero-shot ({model.model}): complete, {len(answers)}/{len(sample)} rows"
     else:
         status = (f"(c) Groq zero-shot ({model.model}): PARTIAL, {len(answers)}/{len(sample)} rows answered. "
                   "Daily limit or failed calls - rerun `uv run python -m ml_service.llm_eval` later to resume.")
-    return answers, status
+    return answers, tokens, status
 
 
-def _log_llm_run(model: GroqZeroShot, sample: pd.DataFrame, answers: dict[int, str]) -> None:
+def _log_llm_run(model: GroqZeroShot, sample: pd.DataFrame, answers: dict[int, str],
+                 tokens: dict[int, int]) -> None:
     pred = [answers[i] for i in sample["complaint_id"]]
     row = metrics_row(LLM_NAME, sample, pred)
     with mlflow.start_run(run_name=LLM_NAME):
         mlflow.log_params(model.params | {"test_sample": len(sample), "seed": SEED})
         mlflow.log_metrics({k: v for k, v in row.items() if k.startswith("test_") and isinstance(v, float)})
         mlflow.log_metric("invalid_answers", sum(p == INVALID for p in pred))
+        per_complaint = mean_tokens(tokens, sample["complaint_id"])
+        if per_complaint is not None:
+            mlflow.log_metric("tokens_per_complaint", per_complaint)
+            mlflow.log_metric("rows_with_token_counts", len(tokens))
 
 
 def report(test: pd.DataFrame) -> None:
-    answers, status = run_llm(test)
+    answers, tokens, status = run_llm(test)
     print("\nStage 3 results (macro-F1 on the untouched test set)\n")
-    print(format_table(results_rows(test, answers, min(SAMPLE_SIZE, len(test)))))
+    print(format_table(results_rows(test, answers, min(SAMPLE_SIZE, len(test)), tokens)))
     print(f"\n{status}")
 
 

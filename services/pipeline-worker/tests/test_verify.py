@@ -4,11 +4,11 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-
 from riq_pipeline.bank_client import BankUnavailable
 from riq_pipeline.money import IST
 from riq_pipeline.schemas import MistakeType as M
 from riq_pipeline.verify import MIN_BALANCE_FEE, verify
+
 from tests.fakes import FakeBank, account, customer, loan, txn
 
 AS_OF = date(2026, 11, 28)

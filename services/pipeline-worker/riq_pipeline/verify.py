@@ -92,7 +92,7 @@ def _verify_by_scan(client: BankClient, customer: Customer, claimed: MistakeType
     for account in customer.accounts:
         txns = list(client.iter_transactions(account.id))
         for txn in txns:
-            result = assess(customer, txn, lambda: txns, None, as_of)
+            result = assess(customer, txn, lambda txns=txns: txns, None, as_of)
             if result.verified and (claimed is None or result.mistake_type is claimed):
                 found.setdefault(result.txn_ref or txn.txn_ref, result)
     if len(found) == 1:

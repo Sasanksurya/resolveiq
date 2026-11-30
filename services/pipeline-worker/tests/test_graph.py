@@ -8,7 +8,6 @@ from datetime import date, datetime
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
-
 from riq_pipeline.dedup import CaseRef
 from riq_pipeline.draft import Draft
 from riq_pipeline.graph import PipelineDeps, build_graph, thread
@@ -17,6 +16,7 @@ from riq_pipeline.ml_client import ModelPrediction, ModelScore
 from riq_pipeline.money import IST
 from riq_pipeline.rbi_clauses import load_clauses
 from riq_pipeline.redact import redact
+
 from tests.fakes import FakeBank, account, customer, txn
 from tests.fixtures import complaint
 

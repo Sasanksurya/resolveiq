@@ -17,6 +17,8 @@ export type Token = Schemas["Token"];
 export type ComplaintIn = Schemas["ComplaintIn"];
 export type ComplaintAccepted = Schemas["ComplaintAccepted"];
 export type DecisionOut = Schemas["DecisionOut"];
+/** Customer-safe status of one complaint ("My complaints"). */
+export type CustomerCase = Schemas["CaseStatus"];
 
 export class ApiError extends Error {
   constructor(
@@ -82,6 +84,10 @@ export const api = {
       token,
       body: JSON.stringify({ note }),
     }),
+
+  /** Customer view: one customer's complaints with their status messages (no complaint text). */
+  myComplaints: (customerId: number) =>
+    request<CustomerCase[]>(`/intake/customers/${encodeURIComponent(String(customerId))}/complaints`),
 
   /** Customer view. Goes through the dev proxy, which adds the bank API key server-side. */
   fileComplaint: (complaint: ComplaintIn, idempotencyKey: string) =>

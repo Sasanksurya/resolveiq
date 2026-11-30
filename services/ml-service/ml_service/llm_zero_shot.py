@@ -11,8 +11,9 @@ import json
 import logging
 import os
 import time
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Literal, Sequence
+from typing import Literal
 
 from pydantic import BaseModel, ValidationError, create_model
 
@@ -63,8 +64,10 @@ class GroqZeroShot:
         self.model = model or os.environ.get("GROQ_MODEL") or DEFAULT_MODEL
         self.pause_s = pause_s  # stay under the free tier's requests-per-minute limit
         self.params = {"model": self.model, "max_chars": MAX_CHARS}
+        self.last_tokens: int | None = None  # total tokens of the last reply, if Groq reported them
 
     def _ask(self, text: str) -> str:
+        self.last_tokens = None
         reply = self.client.chat.completions.create(
             model=self.model,
             temperature=0,
@@ -74,6 +77,8 @@ class GroqZeroShot:
                 {"role": "user", "content": f"<complaint>\n{text[:MAX_CHARS]}\n</complaint>"},
             ],
         )
+        usage = getattr(reply, "usage", None)
+        self.last_tokens = getattr(usage, "total_tokens", None)
         return reply.choices[0].message.content or ""
 
     def answer_all(self, ids: Sequence[int], texts: Sequence[str], cache: AnswerCache) -> bool:
@@ -90,7 +95,8 @@ class GroqZeroShot:
         log.info("Groq zero-shot (%s): %d cached, %d to ask", self.model, len(ids) - len(todo), len(todo))
         for n, (complaint_id, text) in enumerate(todo, start=1):
             try:
-                cache.add(complaint_id, parse_answer(self._ask(text)))
+                answer = parse_answer(self._ask(text))
+                cache.add(complaint_id, answer, tokens=self.last_tokens)
             except APIStatusError as exc:
                 if exc.status_code in FATAL_STATUS:
                     raise RuntimeError(f"Groq rejected the request ({exc.status_code}); check "
@@ -116,25 +122,36 @@ def is_daily_limit(exc: Exception) -> bool:
 
 
 class AnswerCache:
-    """Append-only JSONL of {complaint_id, product}, one file per model."""
+    """Append-only JSONL of {complaint_id, product, tokens?}, one file per model.
+
+    `tokens` (total tokens Groq billed for the call) is optional: rows cached
+    before it was recorded don't have it.
+    """
 
     def __init__(self, path: Path) -> None:
         self.path = path
         self.answers: dict[int, str] = {}
+        self.tokens: dict[int, int] = {}
         if path.exists():
             for line in path.read_text(encoding="utf-8").splitlines():
                 if line.strip():
                     row = json.loads(line)
                     self.answers[int(row["complaint_id"])] = row["product"]
+                    if row.get("tokens") is not None:
+                        self.tokens[int(row["complaint_id"])] = int(row["tokens"])
 
     def __contains__(self, complaint_id: int) -> bool:
         return int(complaint_id) in self.answers
 
-    def add(self, complaint_id: int, product: str) -> None:
+    def add(self, complaint_id: int, product: str, tokens: int | None = None) -> None:
         self.answers[int(complaint_id)] = product
+        row: dict[str, object] = {"complaint_id": int(complaint_id), "product": product}
+        if tokens is not None:
+            self.tokens[int(complaint_id)] = int(tokens)
+            row["tokens"] = int(tokens)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"complaint_id": int(complaint_id), "product": product}) + "\n")
+            f.write(json.dumps(row) + "\n")
 
     @classmethod
     def for_model(cls, model: str, directory: Path) -> AnswerCache:

@@ -4,7 +4,6 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-
 from riq_pipeline.guardrails import DraftFacts, check
 
 FACTS = DraftFacts(txn_ref="UPI684866618892", refund=Decimal("12000.00"), compensation=Decimal("700.00"),

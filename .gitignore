@@ -52,3 +52,15 @@ mlartifacts/
 *.swp
 .DS_Store
 Thumbs.db
+
+# ---------- Evaluation (eval/) ----------
+# Run outputs; the scorecard that matters is recorded in eval/baseline.json and the stage docs.
+eval/reports/
+
+# ---------- Kubernetes build inputs (models, copied by scripts/k8s_build.sh) ----------
+deploy/build/*
+!deploy/build/.keep
+/frontend/node_modules
+
+# ---------- Stage 9: database backups (never committed) ----------
+backups/

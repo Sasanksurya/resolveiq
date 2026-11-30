@@ -1,5 +1,4 @@
 import numpy as np
-
 from ml_service import models
 from ml_service.models import Encoder
 

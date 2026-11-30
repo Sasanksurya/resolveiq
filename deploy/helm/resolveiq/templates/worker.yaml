@@ -1,0 +1,49 @@
+# pipeline-worker: runs queued cases (gateway image, different command). The outbox is
+# sent by the notification-service, so WORKER_OUTBOX=0. Scaled by the HPA below.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pipeline-worker
+  labels: {{- include "riq.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.worker.hpa.enabled }}
+  replicas: 1
+  {{- end }}
+  selector:
+    matchLabels: {{- include "riq.selector" "pipeline-worker" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "riq.selector" "pipeline-worker" | nindent 8 }}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "9101", prometheus.io/path: /metrics}
+    spec:
+      {{- include "riq.podSecurity" . | nindent 6 }}
+      terminationGracePeriodSeconds: 60   # SIGTERM: finish the current case, then exit
+      containers:
+        - name: pipeline-worker
+          image: {{ include "riq.image" (list "riq-gateway" .) }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: ["python", "-m", "app.worker"]
+          ports: [{containerPort: 9101, name: metrics}]
+          {{- include "riq.appEnv" . | nindent 10 }}
+            - {name: WORKER_OUTBOX, value: "0"}
+          {{- include "riq.heartbeatProbes" . | nindent 10 }}
+          {{- include "riq.containerSecurity" . | nindent 10 }}
+          resources: {{- toYaml .Values.worker.resources | nindent 12 }}
+{{- if .Values.worker.hpa.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: pipeline-worker
+  labels: {{- include "riq.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: pipeline-worker}
+  minReplicas: {{ .Values.worker.hpa.minReplicas }}
+  maxReplicas: {{ .Values.worker.hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: {{ .Values.worker.hpa.cpuPercent }}}}
+  behavior:
+    scaleUp: {stabilizationWindowSeconds: 0}
+    scaleDown: {stabilizationWindowSeconds: 120}
+{{- end }}
