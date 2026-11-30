@@ -156,15 +156,16 @@ UPI_WORDS = _rx(r"upi", r"bhim", r"g\s?pay", r"google\s?pay", r"phone\s?pe", r"p
 NOT_RECEIVED = _rx(r"not\s+(?:been\s+)?(?:received|credited|reached)", r"never\s+(?:arrived|reached|received|got)",
                    r"didn'?t\s+(?:get|receive|reach)", r"did\s+not\s+(?:get|receive|reach)",
                    r"nahi\s+(?:mile|mila|aaya|aaye|pahuncha|pahunche)", r"pending", r"failed",
+                   r"raa?ledu", r"reach\s+avvaledu", r"andaledu", r"credit\s+avvaledu",
                    r"not\s+(?:yet\s+)?(?:refunded|reversed)")
 ATM_WORDS = _rx(r"atm")
 NO_CASH = _rx(r"(?:cash|money|notes?)\s+(?:was\s+|were\s+)?not\s+(?:dispensed|come|came|given|received)",
               r"not\s+dispensed", r"no\s+cash", r"didn'?t\s+(?:get|dispense|give)\s+(?:the\s+)?(?:cash|money)",
-              r"did\s+not\s+(?:get|dispense|give)\s+(?:the\s+)?(?:cash|money)", r"cash\s+nahi",
+              r"did\s+not\s+(?:get|dispense|give)\s+(?:the\s+)?(?:cash|money)", r"cash\s+nahi", r"(?:cash|dabbulu)\s+raa?ledu",
               r"paise\s+nahi\s+(?:nikle|aaye|mile)", r"without\s+(?:giving|dispensing)")
 TWICE = _rx(r"(?:charged|debited|deducted|billed)\s+twice", r"twice\s+(?:charged|debited|deducted)",
             r"double\s+(?:charged|debit|deduction|charge)", r"duplicate\s+(?:charge|debit|transaction|payment)",
-            r"two\s+times", r"do\s+baar", r"same\s+(?:purchase|transaction)\s+(?:twice|two)")
+            r"two\s+times", r"do\s+baar", r"rendu\s+saa?rlu", r"same\s+(?:purchase|transaction)\s+(?:twice|two)")
 CARD_WORDS = _rx(r"card", r"pos", r"swipe[ds]?")
 CREDIT_CARD_WORDS = _rx(r"credit\s+card")
 MIN_BALANCE = _rx(r"min(?:imum)?\.?\s*(?:balance|bal)", r"non[\s-]?maintenance", r"amb\s+charges?")
