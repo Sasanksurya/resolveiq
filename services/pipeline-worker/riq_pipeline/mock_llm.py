@@ -12,11 +12,12 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from datetime import datetime
 
 from pydantic import BaseModel
 
-from riq_pipeline.llm import LLMFailed
+from riq_pipeline.llm import LLMFailed, _log_attempt, estimate_tokens
 from riq_pipeline.redact import RedactedText
 
 
@@ -39,7 +40,22 @@ _STRONG = [(r"\bupi\b|\bimps\b|\bneft\b|mobile banking|net ?banking|wallet", "DI
 class MockLLM:
     name = "mock-llm"
 
+    last_usage: dict | None = None
+
     def ask[M: BaseModel](self, system: str, complaint: RedactedText, schema: type[M], context: str = "") -> M:
+        """Same logging as a real model (prompt version, tokens estimated from text length)."""
+        started = time.monotonic()
+        try:
+            answer = self._answer(complaint, schema, context)
+        except LLMFailed as exc:
+            _log_attempt(self.name, 1, "call_failed", started, str(exc), system)
+            raise
+        self.last_usage = {"in": estimate_tokens(system + context + str(complaint)),
+                           "out": estimate_tokens(answer.model_dump_json()), "estimated": True}
+        _log_attempt(self.name, 1, "ok", started, system=system, usage=self.last_usage)
+        return answer
+
+    def _answer[M: BaseModel](self, complaint: RedactedText, schema: type[M], context: str) -> M:
         if schema.__name__ == "SecondOpinion":
             return self._second_opinion(complaint, schema)
         if schema.__name__ != "Draft" or "FACTS" not in context:

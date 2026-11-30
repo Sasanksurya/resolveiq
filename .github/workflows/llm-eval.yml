@@ -1,4 +1,4 @@
-# The 30-case live LLM check, only on pull requests that change prompts or pipeline
+# The 30-case live LLM check, only on pull requests that change prompts (config/prompts/**) or pipeline
 # code. Cached answers replay for free; a changed prompt misses the cache and is
 # answered live by the main Groq model (at most 60 calls). Skips cleanly when the
 # GROQ_API_KEY secret or the baseline is missing (e.g. pull requests from forks).
@@ -11,6 +11,7 @@ on:
       - eval/riq_eval/**
       - config/category_map.yaml
       - config/rbi_clauses.yaml
+      - config/prompts/**
 
 permissions:
   contents: read

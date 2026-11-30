@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from riq_pipeline import guardrails, money
 from riq_pipeline.guardrails import DraftFacts
 from riq_pipeline.llm import LLMFailed, StructuredLLM
+from riq_pipeline.prompts import load as load_prompt
 from riq_pipeline.redact import RedactedText
 from riq_pipeline.retrieve import Retrieval, RetrievedClause
 from riq_pipeline.schemas import VerifiedFacts
@@ -35,26 +36,15 @@ class DraftResult(BaseModel):
     draft: Draft | None = None
     facts: DraftFacts | None = None
     model: str | None = None
+    prompt: str | None = None              # e.g. "draft_reply@v1": which prompt version wrote it
+    usage: dict | None = None              # tokens of the accepted answer {"in": .., "out": .., "estimated": ..}
     attempts: int = 0
     guardrail_errors: list[str] = Field(default_factory=list)
     reasons: list[str] = Field(default_factory=list)
 
 
-SYSTEM = """You write replies from an Indian bank to a customer's complaint.
-
-Rules:
-- Use ONLY the amounts and dates in FACTS, copied exactly as written there. Never calculate,
-  round, add or invent a number or date. Write every date with its year.
-- Do not repeat amounts or dates from the complaint unless they are in FACTS.
-- Cite only clause ids from CLAUSES, in `citations`. Refer to a clause by its document and
-  paragraph. Put text in quotation marks only if the clause says "verbatim": true.
-- Say what went wrong, the refund, the compensation (if more than Rs 0.00) and the date it
-  will be credited by. Then say that if the customer is not satisfied they can escalate
-  as described in the escalation clause.
-- Address the customer as "Dear Customer". Never include names, account numbers, phone
-  numbers, emails, UPI IDs or placeholders like <PERSON_1>.
-- `deadline` must be the credit_by date from FACTS.
-- Plain, polite English. 120 to 250 words in `body`."""
+DRAFT_PROMPT = load_prompt("draft_reply")
+SYSTEM = DRAFT_PROMPT.render()  # config/prompts/draft_reply.md (versioned; see prompts.py)
 
 
 def build_facts(verified: VerifiedFacts) -> DraftFacts:
@@ -108,12 +98,13 @@ def draft_reply(verified: VerifiedFacts, retrieval: Retrieval, complaint: Redact
         try:
             draft = llm.ask(SYSTEM, complaint, Draft, base_context + extra)
         except LLMFailed as exc:  # ManualReplyNeeded from a chain, or one model failing
-            return DraftResult(status="needs_human", facts=facts, attempts=attempt,
+            return DraftResult(status="needs_human", facts=facts, attempts=attempt, prompt=DRAFT_PROMPT.tag,
                                reasons=[f"needs manual reply: {exc}"])
         errors = guardrails.check([draft.body, *draft.resolution_steps], draft.citations, draft.deadline,
                                   facts, retrieval.ids, [c.text for c in clauses])
         if not errors:
             return DraftResult(status="drafted", draft=draft, facts=facts, attempts=attempt,
-                               model=getattr(llm, "last_model", None) or getattr(llm, "name", None))
-    return DraftResult(status="needs_human", facts=facts, attempts=2, guardrail_errors=errors,
+                               model=getattr(llm, "last_model", None) or getattr(llm, "name", None),
+                               prompt=DRAFT_PROMPT.tag, usage=getattr(llm, "last_usage", None))
+    return DraftResult(status="needs_human", facts=facts, attempts=2, guardrail_errors=errors, prompt=DRAFT_PROMPT.tag,
                        reasons=["draft failed guardrails twice"])
