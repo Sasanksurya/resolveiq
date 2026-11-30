@@ -4,7 +4,9 @@ Bank side (X-API-Key):   POST /v1/complaints  (Idempotency-Key header, 202 + cas
 Console side (JWT):      GET /v1/cases, GET /v1/cases/{id},
                          POST /v1/cases/{id}/approve | edit | escalate
                          POST /v1/auth/login
-Ops:                     GET /health, OpenAPI at /docs
+Ops:                     GET /health, GET /metrics (Prometheus), OpenAPI at /docs
+
+Every response for a case carries X-Correlation-ID (the case id); log lines carry it too.
 
 Complaint text is redacted here, before it is stored or the pipeline sees it.
 With REDIS_URL set, a new case is put on the Redis queue (only its id) and the
@@ -20,10 +22,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, status
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from riq_pipeline import guardrails
 from riq_pipeline.dedup_facts import extract_facts
 from riq_pipeline.guardrails import DraftFacts
+from riq_pipeline.logjson import set_correlation_id
 from riq_pipeline.redact import redact
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -46,6 +49,7 @@ from app.models import (
     Status,
     Token,
 )
+from app.observability import COMPLAINTS, HEADER, instrument, register_ops_gauges
 from app.runner import NotWaiting, Pipeline
 
 log = logging.getLogger(__name__)
@@ -100,6 +104,7 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
             app.state.repo = CaseRepo(pool)
             app.state.pipeline = pipeline_factory(settings, app.state.repo, PostgresSaver(cp_pool))
             app.state.queue = queue_factory(settings)
+            register_ops_gauges(app.state.repo, app.state.queue)
             yield
         finally:
             cp_pool.close()
@@ -111,6 +116,7 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
     app.state.queue = None
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    instrument(app, "gateway-api")  # GET /metrics, request metrics, X-Correlation-ID
 
     def repo_of(request: Request) -> CaseRepo:
         return request.app.state.repo
@@ -130,7 +136,7 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
 
     @app.post("/v1/complaints", status_code=status.HTTP_202_ACCEPTED, response_model=ComplaintAccepted)
     @limiter.limit(settings.rate_complaints)
-    def file_complaint(request: Request, body: ComplaintIn, background: BackgroundTasks,
+    def file_complaint(request: Request, response: Response, body: ComplaintIn, background: BackgroundTasks,
                        client: Annotated[str, Depends(require_bank_client)],
                        idempotency_key: Annotated[str, Header(min_length=8, max_length=128)]) -> ComplaintAccepted:
         repo, digest = repo_of(request), body_hash(body)
@@ -143,6 +149,9 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
                                             redacted.text, redacted.counts, facts.model_dump())
         if not created:
             return _replay(repo, repo.find_idempotent(client, idempotency_key), digest)
+        COMPLAINTS.inc()
+        set_correlation_id(case_id)  # the rest of this request's log lines name the case
+        response.headers[HEADER] = case_id
         queue = request.app.state.queue
         if queue is not None:
             try:

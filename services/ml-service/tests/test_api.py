@@ -106,3 +106,13 @@ def test_real_cross_encoder_ranks_the_relevant_passage_first() -> None:
                                   ["ATM cash not dispensed, reverse within T+5 days",
                                    "UPI: account debited but the beneficiary account is not credited"])
     assert scores[1] > scores[0]
+
+
+def test_metrics_count_requests_by_route_and_predictions_by_category(client: TestClient) -> None:
+    client.post("/classify", json={"text": UPI_TEXT})
+    client.post("/classify", json={"text": ""})
+    text = client.get("/metrics").text
+    assert 'riq_http_requests_total{service="ml-service",method="POST",route="/classify",status="200"}' in text
+    assert 'route="/classify",status="422"}' in text
+    assert 'riq_ml_predictions_total{rbi_category="DIGITAL_BANKING"}' in text
+    assert 'riq_http_request_duration_seconds_bucket{service="ml-service",method="POST",route="/classify",le="+Inf"}' in text

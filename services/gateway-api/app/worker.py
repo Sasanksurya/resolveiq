@@ -7,7 +7,7 @@
 Needs REDIS_URL and the app-role database URL (APP_DATABASE_URL, or DATABASE_URL + RIQ_APP_DB_*).
 Each job carries only a case id. A job that keeps failing is retried with backoff
 (QUEUE_MAX_ATTEMPTS, default 5), then dead-lettered: the case goes to needs_human and
-ALERT_EMAIL gets an email. A worker killed mid-case loses its lease; the job is reclaimed
+ALERT_EMAIL gets an email. Prometheus metrics on METRICS_PORT (default 9101). A worker killed mid-case loses its lease; the job is reclaimed
 and the case resumes from its LangGraph checkpoint.
 """
 
@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from riq_pipeline.jobqueue import Job, JobQueue, Worker
+from riq_pipeline.logjson import setup_logging
+from riq_pipeline.metrics import serve
 
 from app.db import CaseRepo
 from app.notify import Alerter, OutboxSender, alert_address, dead_job_handler
@@ -61,6 +63,14 @@ def heartbeat(path: str | None = None) -> None:
         pass
 
 
+def start_metrics(default_port: str, post_routes: dict | None = None):
+    """GET /metrics (+ /health) on METRICS_PORT; METRICS_PORT=0 turns it off."""
+    port = int(os.environ.get("METRICS_PORT") or default_port)
+    if port == 0:
+        return None
+    return serve(port, os.environ.get("METRICS_HOST") or "0.0.0.0", post_routes=post_routes)
+
+
 def tick(rt: Runtime, block_s: float = 2.0, send_outbox: bool = True) -> str | None:
     """One loop step: at most one pipeline job, then any due outbox rows (unless the
     notification-service sends them: WORKER_OUTBOX=0)."""
@@ -80,12 +90,13 @@ def main(argv: list[str] | None = None) -> None:
     from riq_pipeline.bank_client import BankClient
     from riq_pipeline.reliability import RetryingBank
 
+    from app.alert_webhook import make_route
     from app.config import database_url, load_repo_env
     from app.db import make_checkpointer_pool, make_pool
     from app.main import build_pipeline
 
     argv = sys.argv[1:] if argv is None else argv
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    setup_logging("pipeline-worker")
     load_repo_env()
     queue = JobQueue.from_env()
     if argv[:1] == ["dead"]:
@@ -105,6 +116,8 @@ def main(argv: list[str] | None = None) -> None:
     pipeline = build_pipeline(None, repo, PostgresSaver(cp_pool))
     contacts = RetryingBank(BankClient.from_env())
     rt = build_runtime(repo, pipeline, queue, Notifier.from_env(), contacts.get_contact)
+    # The worker also takes Alertmanager's webhook (compose has no separate notification-service).
+    metrics_server = start_metrics("9101", {"/alerts": make_route(rt.outbox.alerter)})
 
     stopping = {"now": False}
 
@@ -119,6 +132,8 @@ def main(argv: list[str] | None = None) -> None:
         while not stopping["now"]:
             tick(rt, send_outbox=send_outbox)
     finally:
+        if metrics_server:
+            metrics_server.shutdown()
         cp_pool.close()
         pool.close()
         log.info(json.dumps({"event": "worker_stopped"}))

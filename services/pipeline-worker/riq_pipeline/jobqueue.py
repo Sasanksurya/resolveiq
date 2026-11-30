@@ -32,6 +32,8 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from riq_pipeline.logjson import correlation
+from riq_pipeline.metrics import counter, histogram
 from riq_pipeline.reliability import RetryPolicy
 
 log = logging.getLogger(__name__)
@@ -39,6 +41,10 @@ log = logging.getLogger(__name__)
 DEFAULT_MAX_ATTEMPTS = 5
 DEFAULT_LEASE_S = 300
 KEY_TTL_S = 7 * 24 * 3600   # how long idempotency keys and done markers are kept
+JOBS = counter("riq_jobs_total", "Pipeline jobs handled, by outcome (done, skipped, retry, dead)", ["outcome"])
+JOB_SECONDS = histogram("riq_job_duration_seconds", "Time to run one pipeline job (whole case)",
+                        buckets=(0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300))
+DEAD_LETTERED = counter("riq_jobs_dead_lettered_total", "Jobs moved to the dead-letter list", ["queue"])
 
 
 @dataclass(frozen=True)
@@ -155,6 +161,7 @@ class JobQueue:
             self.r.hset(self._k("job", job_id), mapping={"state": "dead", "died_at": self.clock()})
             self.r.lpush(self._k("dead"), job_id)
             log.error(json.dumps({"event": "job_dead", "job": job_id, "attempts": attempts}))
+            DEAD_LETTERED.inc(queue=self.p.rsplit(":", 1)[-1])
             if self.on_dead:
                 data = self.r.hgetall(self._k("job", job_id))
                 try:
@@ -223,16 +230,26 @@ class Worker:
         job = self.queue.reserve(block_s)
         if job is None:
             return None
+        with correlation(str(job.payload.get("case_id") or job.id)):  # every log line names the case
+            return self._run(job)
+
+    def _run(self, job: Job) -> str:
         if self.queue.is_done(job.id):
             self.queue.ack(job)
             log.info(json.dumps({"event": "job_skipped_already_done", "job": job.id}))
+            JOBS.inc(outcome="skipped")
             return "skipped"
+        started = time.monotonic()
         try:
             self._run_with_heartbeat(job)
         except Exception as exc:  # noqa: BLE001 - every failure is recorded, retried or dead-lettered
-            return self.queue.fail(job, f"{type(exc).__name__}: {exc}")
-        self.queue.ack(job)
-        return "done"
+            outcome = self.queue.fail(job, f"{type(exc).__name__}: {exc}")
+        else:
+            self.queue.ack(job)
+            outcome = "done"
+        JOB_SECONDS.observe(time.monotonic() - started)
+        JOBS.inc(outcome=outcome)
+        return outcome
 
     def run_forever(self, block_s: float = 5, stop: Callable[[], bool] = lambda: False) -> None:
         while not stop():

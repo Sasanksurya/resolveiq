@@ -24,6 +24,7 @@ import os
 import random
 import threading
 import time
+import weakref
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
@@ -33,6 +34,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from riq_pipeline.llm import LLMFailed, StructuredLLM
+from riq_pipeline.metrics import counter, gauge
 from riq_pipeline.redact import RedactedText
 
 log = logging.getLogger(__name__)
@@ -75,6 +77,22 @@ def retry[T](fn: Callable[[], T], policy: RetryPolicy = RetryPolicy(),
 # ---------- circuit breaker ----------
 
 State = Literal["closed", "open", "half_open"]
+STATE_VALUE = {"closed": 0, "half_open": 1, "open": 2}
+_breakers: weakref.WeakSet = weakref.WeakSet()
+BREAKER_OPENS = counter("riq_circuit_breaker_opens_total", "Times a circuit breaker opened", ["breaker"])
+
+
+def _breaker_states() -> dict[tuple[str, ...], float]:
+    """Worst state per breaker name (two BreakerLLMs for one model count as one)."""
+    states: dict[tuple[str, ...], float] = {}
+    for b in list(_breakers):
+        key = (b.name,)
+        states[key] = max(states.get(key, 0), STATE_VALUE[b.state])
+    return states
+
+
+gauge("riq_circuit_breaker_state", "Circuit breaker state: 0 closed, 1 half-open, 2 open",
+      ["breaker"]).set_callback(_breaker_states)
 
 
 class CircuitOpen(Exception):
@@ -91,6 +109,7 @@ class CircuitBreaker:
         self._opened_at: float | None = None
         self._trial_running = False
         self._lock = threading.Lock()
+        _breakers.add(self)
 
     @property
     def state(self) -> State:
@@ -124,6 +143,7 @@ class CircuitBreaker:
                 if self._opened_at is None or reopen:
                     log.warning(json.dumps({"event": "breaker_open", "breaker": self.name,
                                             "failures": self._failures}))
+                    BREAKER_OPENS.inc(breaker=self.name)
                 self._opened_at = self.clock()
 
     def call[T](self, fn: Callable[[], T]) -> T:

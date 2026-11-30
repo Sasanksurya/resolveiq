@@ -30,9 +30,16 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from riq_pipeline.config import load_env
+from riq_pipeline.metrics import counter, histogram
 from riq_pipeline.redact import RedactedText
 
 log = logging.getLogger(__name__)
+LLM_FALLBACKS = counter("riq_llm_fallbacks_total", "A model in the LLM chain failed and the next one was tried",
+                        ["failed_model"])
+LLM_ALL_FAILED = counter("riq_llm_all_failed_total", "Every model in the chain failed: manual reply needed")
+LLM_SECONDS = histogram("riq_llm_call_duration_seconds", "LLM call latency per attempt", ["model", "outcome"],
+                        buckets=(0.1, 0.25, 0.5, 1, 2, 3, 5, 8, 10, 15, 20, 30))
+LLM_TOKENS = counter("riq_llm_tokens_total", "LLM tokens (provider-reported, else estimated)", ["model", "direction"])
 
 DEFAULT_MODEL = "qwen/qwen3.8-27b"
 DEFAULT_FALLBACK_MODEL = "openai/gpt-oss-20b"
@@ -99,9 +106,17 @@ def _log_attempt(model: str, attempt: int, outcome: str, started: float, detail:
              "tokens_in": (usage or {}).get("in"), "tokens_out": (usage or {}).get("out"),
              "tokens_estimated": (usage or {}).get("estimated", False), "detail": detail[:300]}
     log.info(json.dumps(event))
+    _record_metrics(event)
     from riq_pipeline.tracing import record_llm_call  # optional Langfuse export (off by default)
 
     record_llm_call(event)
+
+
+def _record_metrics(event: dict) -> None:
+    LLM_SECONDS.observe(event["latency_ms"] / 1000, model=event["model"], outcome=event["outcome"])
+    for direction, key in (("in", "tokens_in"), ("out", "tokens_out")):
+        if event.get(key):
+            LLM_TOKENS.inc(event[key], model=event["model"], direction=direction)
 
 
 class _JsonModel:
@@ -220,12 +235,14 @@ class LLMChain:
             except LLMFailed as exc:
                 errors.append(str(exc))
                 log.warning(json.dumps({"event": "llm_fallback", "failed_model": model.name}))
+                LLM_FALLBACKS.inc(failed_model=model.name)
                 continue
             self.last_model = model.name
             self.last_usage = _usage_of(model)
             return answer
         self.last_model = None
         self.last_usage = None
+        LLM_ALL_FAILED.inc()
         raise ManualReplyNeeded(errors)
 
 

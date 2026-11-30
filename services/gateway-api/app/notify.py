@@ -23,11 +23,16 @@ from typing import Literal
 
 from riq_notify.models import Notification, mask
 from riq_notify.notifier import Notifier
+from riq_pipeline.logjson import correlation
+from riq_pipeline.metrics import counter
 
 from app.db import CaseRepo, status_text
 from app.webhook import WebhookPoster, poster_from_env
 
 log = logging.getLogger(__name__)
+OUTBOX = counter("riq_outbox_deliveries_total", "Outbox rows handled, by kind and result "
+                 "(sent, logged, blocked, retry, dead)", ["kind", "status"])
+ALERTS = counter("riq_alert_emails_total", "Operator alert emails, by delivery status", ["status"])
 
 DEFAULT_OUTBOX_MAX_ATTEMPTS = 5
 TERMINAL = {"sent", "logged", "blocked"}
@@ -57,9 +62,11 @@ class Alerter:
         if not self.to:
             log.error(json.dumps({"event": "alert_not_sent", "reason": "no ALERT_EMAIL / ALLOWED_EMAILS",
                                   "case_id": case_id, "subject": subject}))
+            ALERTS.inc(status="unconfigured")
             return "unconfigured"
         delivery = self.notifier.send(Notification(case_id=case_id[:40] or "ops", channel="email", to=self.to,
                                                    subject=subject[:200], body=body[:4000]))
+        ALERTS.inc(status=delivery.status)
         return delivery.status
 
 
@@ -115,7 +122,8 @@ class OutboxSender:
                 if row is None:
                     break
                 seen.append(row["id"])
-                status, detail = self._deliver(row)
+                with correlation(row["case_id"]):
+                    status, detail = self._deliver(row)
                 if status in TERMINAL:
                     conn.execute("UPDATE riq.outbox SET status = %s, attempts = attempts + 1, last_error = %s, "
                                  "sent_at = now() WHERE id = %s",
@@ -135,6 +143,7 @@ class OutboxSender:
             result = {"id": row["id"], "case_id": row["case_id"], "kind": row["kind"], "status": status,
                       "detail": detail}
             log.info(json.dumps({"event": "outbox", **result}))
+            OUTBOX.inc(kind=row["kind"], status=status)
             if status == "dead" and self.alerter:
                 self.alerter.send(row["case_id"], f"[ResolveIQ] {row['kind']} not delivered: {row['case_id']}",
                                   f"The {row['kind']} for case {row['case_id']} failed {self.max_attempts} "
