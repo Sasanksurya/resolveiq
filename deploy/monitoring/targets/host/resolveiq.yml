@@ -1,0 +1,9 @@
+# Services started on the host by scripts/stage9_gate.py (ports differ from compose so both can run).
+- targets: ["host.docker.internal:8019"]
+  labels: {service: gateway-api}
+- targets: ["host.docker.internal:9111"]
+  labels: {service: pipeline-worker}
+- targets: ["host.docker.internal:9112"]
+  labels: {service: notification-service}
+- targets: ["host.docker.internal:8029"]
+  labels: {service: ml-service}

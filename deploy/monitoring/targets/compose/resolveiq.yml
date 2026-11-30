@@ -1,0 +1,7 @@
+# Compose service names (the monitoring profile shares the stack's network).
+- targets: ["gateway-api:8000"]
+  labels: {service: gateway-api}
+- targets: ["pipeline-worker:9101"]
+  labels: {service: pipeline-worker}
+- targets: ["ml-service:8000"]
+  labels: {service: ml-service}

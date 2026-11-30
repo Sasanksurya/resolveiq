@@ -1,0 +1,25 @@
+# Alertmanager: every alert goes to the ResolveIQ webhook, which emails ALERT_EMAIL through
+# riq_notify (so NOTIFY_MODE=test's allowlist applies). The URL and bearer token are written
+# to files by the container's entrypoint from ALERT_WEBHOOK_URL / ALERT_WEBHOOK_TOKEN.
+route:
+  receiver: resolveiq-email
+  group_by: [alertname]
+  group_wait: 10s
+  group_interval: 5m
+  repeat_interval: 4h
+
+inhibit_rules:
+  # When the deadline is breached, the "at risk" warning adds nothing.
+  - source_matchers: [alertname = RBIDeadlineBreached]
+    target_matchers: [alertname = RBIDeadlineAtRisk]
+
+receivers:
+  - name: resolveiq-email
+    webhook_configs:
+      - url_file: /tmp/alertmanager/webhook_url
+        send_resolved: true
+        max_alerts: 20
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /tmp/alertmanager/webhook_token

@@ -1,0 +1,84 @@
+# ResolveIQ alert rules. Every alert names a runbook; Alertmanager emails them (alertmanager.yml).
+# Thresholds are for a small portfolio stack: tune them against real traffic.
+groups:
+  - name: resolveiq.pipeline
+    rules:
+      - alert: DeadLetterNotEmpty
+        expr: max by (queue) (riq_dead_letter_size) > 0
+        for: 0m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $value }} item(s) on the {{ $labels.queue }} dead-letter list"
+          description: "A case or message failed every retry and needs a person. The case is marked needs_human."
+          runbook: docs/runbooks/dead-letter.md
+
+      - alert: QueueBacklog
+        expr: sum(riq_queue_jobs{state=~"ready|delayed"}) > 20
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} pipeline jobs waiting for 10 minutes"
+          description: "Workers are down, stuck or too few. Check the worker's up metric and logs."
+          runbook: docs/runbooks/dead-letter.md
+
+      - alert: HighErrorRate
+        expr: |
+          sum by (service) (rate(riq_http_requests_total{status=~"5.."}[5m]))
+            / sum by (service) (rate(riq_http_requests_total[5m])) > 0.05
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.service }}: {{ $value | humanizePercentage }} of requests fail (5xx)"
+          runbook: docs/runbooks/db-restore.md
+
+      - alert: ServiceDown
+        expr: up{job="resolveiq"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.service }} is not answering /metrics"
+
+  - name: resolveiq.llm
+    rules:
+      - alert: LLMFallbackSpike
+        expr: sum(increase(riq_llm_fallbacks_total[15m])) > 5
+        for: 0m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanize }} LLM fallbacks in 15 minutes"
+          description: "The main model is failing or slow; replies come from the fallback (or a human)."
+          runbook: docs/runbooks/groq-outage.md
+
+      - alert: LLMAllModelsFailing
+        expr: sum(increase(riq_llm_all_failed_total[15m])) > 0
+        for: 0m
+        labels: {severity: critical}
+        annotations:
+          summary: "Every LLM in the chain failed {{ $value | humanize }} time(s) in 15 minutes"
+          description: "Cases go to needs_human with a manual-reply reason."
+          runbook: docs/runbooks/groq-outage.md
+
+      - alert: CircuitBreakerOpen
+        expr: max by (breaker) (riq_circuit_breaker_state) == 2
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Circuit breaker {{ $labels.breaker }} is open"
+          runbook: docs/runbooks/groq-outage.md
+
+  - name: resolveiq.rbi
+    rules:
+      - alert: RBIDeadlineBreached
+        expr: max(riq_rbi_deadline_breaches) > 0
+        for: 0m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $value }} open case(s) older than 30 days"
+          description: "The customer may now go to the RBI Ombudsman (RB-IOS 2021). Resolve or escalate today."
+
+      - alert: RBIDeadlineAtRisk
+        expr: max(riq_rbi_deadline_at_risk) > 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} open case(s) between 25 and 30 days old"

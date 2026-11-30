@@ -107,6 +107,9 @@ services:
       BANK_BREAKER_RESET_S: ${BANK_BREAKER_RESET_S:-30}
       OLLAMA_ENABLED: ${OLLAMA_ENABLED:-0}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      # Stage 9: GET /metrics reports open cases past the RBI deadline
+      RBI_RESOLUTION_DAYS: ${RBI_RESOLUTION_DAYS:-30}
+      RBI_AT_RISK_DAYS: ${RBI_AT_RISK_DAYS:-25}
     ports:
       - "127.0.0.1:${GATEWAY_PORT:-8000}:8000"
 
@@ -166,6 +169,9 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
       ALLOWED_EMAILS: ${ALLOWED_EMAILS:-}
       ALERT_EMAIL: ${ALERT_EMAIL:-}
+      # Stage 9: GET /metrics and POST /alerts (Alertmanager -> email) on 9101, inside the network only
+      METRICS_PORT: "9101"
+      ALERT_WEBHOOK_TOKEN: ${ALERT_WEBHOOK_TOKEN:-}
 
   redis:
     # Job queue for the pipeline (Stage 6). Append-only file so queued jobs survive a restart.
@@ -183,7 +189,65 @@ services:
       timeout: 3s
       retries: 10
 
+  # ---------- Stage 9: monitoring (off by default) ----------
+  #   docker compose --profile monitoring up -d
+  # Grafana http://127.0.0.1:3000 (admin / GRAFANA_ADMIN_PASSWORD), Prometheus :9090, Alertmanager :9093.
+  # About 250 MB of RAM in total; memory limits keep it there.
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d",
+              "--storage.tsdb.retention.size=512MB", "--web.enable-lifecycle"]
+    volumes:
+      - ./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/monitoring/rules:/etc/prometheus/rules:ro
+      # targets/compose scrapes the compose services; the Stage 9 gate points this at targets/host
+      - ${PROMETHEUS_TARGETS_DIR:-./deploy/monitoring/targets/compose}:/etc/prometheus/targets:ro
+      - promdata:/prometheus
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    mem_limit: 256m
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    profiles: [monitoring]
+    restart: unless-stopped
+    # Alertmanager can't read env vars in its config, so the URL and token are written to files first.
+    entrypoint: ["/bin/sh", "-c", "mkdir -p /tmp/alertmanager && printf %s \"$$ALERT_WEBHOOK_URL\" > /tmp/alertmanager/webhook_url && printf %s \"$$ALERT_WEBHOOK_TOKEN\" > /tmp/alertmanager/webhook_token && exec /bin/alertmanager --config.file=/etc/alertmanager/alertmanager.yml --storage.path=/alertmanager"]
+    environment:
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-http://pipeline-worker:9101/alerts}
+      ALERT_WEBHOOK_TOKEN: ${ALERT_WEBHOOK_TOKEN:-}   # empty: the webhook refuses every alert
+    volumes:
+      - ./deploy/monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports:
+      - "127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"
+    mem_limit: 64m
+
+  grafana:
+    image: grafana/grafana-oss:12.1.1
+    profiles: [monitoring]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}   # set it in .env
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/resolveiq.json
+    volumes:
+      - ./deploy/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    mem_limit: 256m
+
 volumes:
   pgdata:
   hf-cache:
   redisdata:
+  promdata:
+  grafanadata:
