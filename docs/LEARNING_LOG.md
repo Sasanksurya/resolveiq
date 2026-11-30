@@ -661,3 +661,10 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **`riq_eval/scorecard.py` (change):** `--mock-llm` runs the golden set offline with the mock model (plumbing checks only: never a baseline, refused by `compare.py`); reports now carry `llm` and `prompts` (versions).
 - **`scripts/quality_track.sh`:** score, then log to MLflow in one command.
 - **Not built yet:** the RAGAS and LLM-as-judge runners. Both need live LLM calls, so they're queued for the overnight Groq job; the tracker already accepts their reports (`--source judge|ragas`).
+
+---
+
+## 2026-11-30 · Stage 8 Session 4: governance
+
+- **`docs/governance/`:** model card for the classifier (registered v2: TF-IDF + logistic regression, test macro-F1 0.684, accuracy 0.872, read from the MLflow registry), model + prompt card for the LLMs, data and PII handling, audit trail, human-in-the-loop policy, and a risk register where every control names the test that proves it. *Key concepts:* *model card* (what a model is for, how it was measured, where it fails); *risk register* (likelihood × impact, with a control and evidence for each risk); *human-in-the-loop* (people decide, the model drafts).
+- **`scripts/check_governance.py` + `tests/test_governance.py`:** reads facts from the code (prompt versions, `redact.ENTITIES`, every audit action written, roles, decision endpoints, env flags, the confidence threshold, the deployed classifier version) and fails when a document disagrees. A second test edits a copy of the docs and proves the check catches the drift. Writing the check found a real mistake straight away: the audit-trail draft listed `approve` / `edit` / `escalate`, but the code records `approved` / `edited_and_approved` / `escalated`. *Key concept:* *docs as tested artifacts* (documentation that can't silently go stale).

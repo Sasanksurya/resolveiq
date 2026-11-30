@@ -31,7 +31,7 @@ Sources: `docs/PROJECT_PLAN.md` (Stage 7 leftovers, Stage 8), `docs/stages/stage
 `ml_service/quality.py`: log a scorecard (or judge / RAGAS) report as an MLflow run and alert on a drop. `scorecard --mock-llm` for an offline run. RAGAS and the LLM judge need LLM calls: their runners are queued for the live overnight job; the logger already accepts their reports.
 **Done when:** a run's metrics are visible in MLflow, and a simulated drop raises an alert.
 
-### Session 4 — Governance
+### Session 4 — Governance *(done 30 Nov)*
 `docs/governance/`: model card (classifier + LLM), prompt card, data and PII handling, audit trail, risk register, human-in-the-loop policy. `scripts/check_governance.py` checks the documents against the code (env flags, thresholds, prompt versions, audit actions).
 **Done when:** the check passes.
 
