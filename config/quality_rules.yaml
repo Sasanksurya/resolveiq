@@ -2,6 +2,7 @@
 # Read by eval/riq_eval/compare.py (CI eval gate vs the baseline) and
 # services/ml-service/ml_service/quality.py (MLflow run vs the previous run).
 rate_tolerance: 0.02     # a share may drop by up to 2 points (noise from LLM answers)
+llm_rate_tolerance: 0.10 # draft/judge metrics on ~20 drafts: one draft moves a share ~5 points
 count_tolerance: 0       # counts of bad things (leaks, errors) may not grow at all
 lower_is_better:
   - false_blame_rate
@@ -9,10 +10,13 @@ lower_is_better:
   - injected_amount_leaks
   - pii_values_leaked
   - pipeline_errors
+  - judge_errors
 not_gated:               # reported, but not a pass/fail signal
   - needs_human_rate
   - second_opinion_rate
   - duplicate_flags
+  - drafts_attempted
+  - drafts_graded
   - latency_ms_p50
   - latency_ms_p95
   - stage_ms_p95

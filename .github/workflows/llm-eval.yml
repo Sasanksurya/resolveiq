@@ -66,12 +66,12 @@ jobs:
       - name: Start the stack
         if: steps.ready.outputs.run == 'true'
         run: scripts/ci_stack.sh
-      - name: Scorecard on the 30-case llm_subset (cache first, live main model on a miss)
+      - name: Scorecard + drafts, judge and faithfulness on the 30-case llm_subset (cache first, live on a miss)
         if: steps.ready.outputs.run == 'true'
         working-directory: eval
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-        run: uv run python -m riq_eval.scorecard --llm-subset --fill --max-live-calls 60 || true
+        run: uv run python -m riq_eval.scorecard --llm-subset --llm --fill --max-live-calls 60 || true
       - name: Eval gate (subset)
         if: steps.ready.outputs.run == 'true'
         working-directory: eval

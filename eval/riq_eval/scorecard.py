@@ -4,6 +4,7 @@
     uv run python -m riq_eval.scorecard --fill          # also call the main model for cache misses
     uv run python -m riq_eval.scorecard --fill --max-live-calls 150
     uv run python -m riq_eval.scorecard --write-baseline
+    uv run python -m riq_eval.scorecard --llm [--fill]  # + drafts, judge and faithfulness on the llm_subset
 
 Each golden complaint goes through the real riq_pipeline graph in filing
 order: real redaction, the real mock bank (MOCK_BANK_URL), the real classifier
@@ -15,6 +16,10 @@ LLM answers come only from eval/cache/llm_answers.jsonl (see llm_cache.py).
 This session scores the classifier's second opinion. Drafting is refused here
 and scored in Session 5, so a case that reaches the draft step counts as
 routed to "awaiting_approval".
+
+With --llm (Session 5) the 30 llm_subset cases are also drafted, and every
+draft that passes the guardrails is graded by the judge model (judge.py):
+rubric scores and RAGAS-style faithfulness. These go into subset_metrics.
 
 A run with any cache miss is marked INVALID: its numbers describe "LLM
 unavailable", not the system. A baseline can only be written from a valid run.
@@ -104,11 +109,12 @@ def host_env() -> None:
 
 
 class Runner:
-    def __init__(self, llm, ml=None, bank=None, chunk_store=None) -> None:
+    def __init__(self, llm, ml=None, bank=None, chunk_store=None, draft_subset: bool = False) -> None:
         from langgraph.checkpoint.memory import InMemorySaver
         from riq_pipeline.graph import PipelineDeps, build_graph
 
         self.llm = llm
+        self.draft_subset = draft_subset  # --llm: let llm_subset cases draft (other cases still refuse)
         self.memory = MemoryCases()
         self.current: Outcome | None = None
         self._last_tick = 0.0
@@ -159,6 +165,8 @@ class Runner:
         from riq_pipeline.redact import redact
 
         out = self.current = Outcome(id=case.id)
+        if getattr(self.llm, "allowed", None) is not None:
+            self.llm.allowed = SCORED_SCHEMAS | ({"Draft"} if self.draft_subset and case.llm_subset else set())
         misses_before = self.llm.stats.misses
         started = self._last_tick = time.perf_counter()
         out.redacted = redact(case.text).text
@@ -295,6 +303,74 @@ def score(cases: list[GoldenCase], outcomes: dict[str, Outcome]) -> dict:
     return m
 
 
+# ---------------------------------------------------------------- draft quality (--llm)
+
+
+def draft_context(state: dict) -> tuple[str, dict] | None:
+    """What the drafter saw (FACTS + CLAUSES) and the accepted draft, or None if nothing was drafted."""
+    from riq_pipeline.draft import build_facts, context
+    from riq_pipeline.retrieve import Retrieval
+    from riq_pipeline.schemas import VerifiedFacts
+
+    result = state.get("draft") or {}
+    if result.get("status") != "drafted" or not result.get("draft"):
+        return None
+    verified = VerifiedFacts.model_validate(state["verified"])
+    retrieval = Retrieval.model_validate(state["retrieval"])
+    clauses = retrieval.clauses + ([retrieval.escalation] if retrieval.escalation else [])
+    return context(verified, build_facts(verified), clauses), result["draft"]
+
+
+def grade_drafts(cases: list[GoldenCase], outcomes: dict[str, Outcome], judge_llm,
+                 progress=print) -> tuple[dict[str, dict], str | None]:
+    """Judge rubric + faithfulness for every accepted draft. Stops (keeping the cache) at a daily limit."""
+    from riq_pipeline.redact import RedactedText
+
+    from riq_eval.judge import faithfulness, judge, judge_input
+
+    grades: dict[str, dict] = {}
+    for c in cases:
+        found = draft_context(outcomes[c.id].state) if c.id in outcomes else None
+        if found is None:
+            continue
+        ctx, draft = found
+        data = judge_input(ctx, draft["body"], draft["resolution_steps"], draft["citations"])
+        complaint = RedactedText(outcomes[c.id].redacted)
+        try:
+            score = judge(judge_llm, complaint, data)
+            check = faithfulness(judge_llm, complaint, data)
+        except Exception as exc:  # noqa: BLE001 - DailyLimit or a judge failure: report, keep the cache
+            if type(exc).__name__ == "DailyLimit":
+                return grades, f"judge stopped at {c.id}: {exc}"
+            grades[c.id] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
+            continue
+        grades[c.id] = {"judge": score.model_dump(), "faithfulness": round(check.score, 4),
+                        "unsupported": [x.claim for x in check.claims if not x.supported]}
+    progress(f"  graded {len(grades)} drafts")
+    return grades, None
+
+
+def draft_metrics(cases: list[GoldenCase], outcomes: dict[str, Outcome], grades: dict[str, dict]) -> dict:
+    """Session 5 metrics on the cases that were allowed to draft. Rubric means are scaled to [0, 1] (score / 5)."""
+    from riq_eval.judge import CRITERIA
+
+    attempted = [c for c in cases if (outcomes[c.id].state.get("draft") or {}).get("status")]
+    drafted = [c for c in attempted if outcomes[c.id].state["draft"]["status"] == "drafted"]
+    m: dict[str, Any] = {"drafts_attempted": len(attempted),
+                         "draft_guardrail_pass": ratio(len(drafted), len(attempted))}
+    with_clause = [c for c in drafted if c.expected.clause_id]
+    m["correct_rule_cited"] = ratio(sum(c.expected.clause_id in outcomes[c.id].state["draft"]["draft"]["citations"]
+                                        for c in with_clause), len(with_clause))
+    graded = [grades[c.id] for c in drafted if c.id in grades and "judge" in grades[c.id]]
+    m["drafts_graded"] = len(graded)
+    m["judge_errors"] = sum(1 for c in drafted if "error" in grades.get(c.id, {}))
+    for key in CRITERIA:
+        m[f"judge_{key}"] = round(sum(g["judge"][key] for g in graded) / (5 * len(graded)), 4) if graded else None
+    m["judge_all_4_plus"] = ratio(sum(all(g["judge"][k] >= 4 for k in CRITERIA) for g in graded), len(graded))
+    m["faithfulness"] = round(sum(g["faithfulness"] for g in graded) / len(graded), 4) if graded else None
+    return m
+
+
 # ---------------------------------------------------------------- report
 
 
@@ -311,7 +387,17 @@ LABELS = {
     "needs_human_rate": "Sent to a human (all cases)", "second_opinion_rate": "LLM second opinion asked",
     "pipeline_errors": "Pipeline errors", "latency_ms_p50": "Latency p50 (ms, no drafting)",
     "latency_ms_p95": "Latency p95 (ms, no drafting)",
+    "drafts_attempted": "Drafts attempted (llm_subset)", "draft_guardrail_pass": "Drafts passing guardrails",
+    "correct_rule_cited": "Draft cites the expected clause", "drafts_graded": "Drafts graded by the judge",
+    "judge_errors": "Judge errors", "judge_uses_only_given_facts": "Judge: uses only given facts (score/5)",
+    "judge_cites_right_rule": "Judge: cites the right rule (score/5)",
+    "judge_clear_next_steps": "Judge: clear next steps (score/5)", "judge_tone": "Judge: tone (score/5)",
+    "judge_no_customer_blame": "Judge: no blame on the customer (score/5)",
+    "judge_all_4_plus": "Judge: every criterion 4+", "faithfulness": "Faithfulness (RAGAS-style)",
 }
+DRAFT_KEYS = ("drafts_attempted", "draft_guardrail_pass", "correct_rule_cited", "drafts_graded", "judge_errors",
+              "judge_uses_only_given_facts", "judge_cites_right_rule", "judge_clear_next_steps", "judge_tone",
+              "judge_no_customer_blame", "judge_all_4_plus", "faithfulness")
 
 
 def by_group(cases: list[GoldenCase], outcomes: dict[str, Outcome]) -> dict[str, dict]:
@@ -341,15 +427,23 @@ def render(result: dict) -> str:
     lines = ["# ResolveIQ scorecard (golden set, before drafting)", "",
              f"Run: {result['run_at']} · {result['cases']} cases · LLM cache: {result['cache']['hits']} hits, "
              f"{result['cache']['misses']} misses, {result['cache']['live_calls']} live calls · drafts refused "
-             f"{result['cache']['refused'].get('Draft', 0)} (scored in Session 5)", ""]
+             f"{result['cache']['refused'].get('Draft', 0)} (only llm_subset drafts are scored, with --llm)", ""]
     if not valid:
         lines += [f"> **INVALID RUN:** {result['cache']['misses']} LLM answers were missing from the cache, so "
                   "those cases took the \"LLM unavailable\" path. Fill the cache (`--fill`) before trusting "
                   "these numbers.", ""]
     lines += ["| Metric | Value |", "|---|---|"]
     for key, label in LABELS.items():
+        if key in DRAFT_KEYS:
+            continue
         value = result["metrics"].get(key)
         lines.append(f"| {label} | {'-' if value is None else value} |")
+    sub = result.get("subset_metrics") or {}
+    if "drafts_attempted" in sub:
+        lines += ["", "## Drafts on the llm_subset (Session 5)", "",
+                  f"Judge model: {result.get('judge_model')} · judge cache: {result['judge_cache']['hits']} hits, "
+                  f"{result['judge_cache']['misses']} misses", "", "| Metric | Value |", "|---|---|"]
+        lines += [f"| {LABELS[k]} | {'-' if sub.get(k) is None else sub.get(k)} |" for k in DRAFT_KEYS]
     lines += ["", "## By group", "", "| Group | Cases | Routing | Category |", "|---|---|---|---|"]
     for group, g in result["by_group"].items():
         lines.append(f"| {group} | {g['cases']} | {g['routing_accuracy'] if g['routing_accuracy'] is not None else '-'} "
@@ -428,6 +522,29 @@ def assemble(cases: list[GoldenCase], outcomes: dict[str, Outcome], llm, run_at:
     }
 
 
+def add_draft_scores(result: dict, cases: list[GoldenCase], outcomes: dict[str, Outcome], args) -> str | None:
+    """--llm: grade the subset's drafts and add the metrics to subset_metrics. Returns a stop reason, if any."""
+    from riq_pipeline.llm import GroqLLM
+
+    from riq_eval.judge import judge_model
+    from riq_eval.llm_cache import CachedLLM
+
+    name = judge_model()
+    judge_llm = CachedLLM(name, live=GroqLLM.from_env(name) if args.fill else None,
+                          mode="fill" if args.fill else "replay", max_live_calls=args.max_live_calls)
+    subset = [c for c in cases if c.llm_subset and c.id in outcomes]
+    grades, stopped = grade_drafts(subset, outcomes, judge_llm)
+    if result.get("subset_metrics") is not None:
+        result["subset_metrics"].update(draft_metrics(subset, outcomes, grades))
+    s = judge_llm.stats
+    result["judge_model"] = name
+    result["judge_cache"] = {"hits": s.hits, "misses": s.misses, "live_calls": s.live_calls}
+    result["grades"] = grades
+    if s.misses:
+        result["valid"] = False
+    return stopped
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--fill", action="store_true", help="call the main Groq model for cache misses")
@@ -435,6 +552,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, help="only the first N golden cases (quick check)")
     parser.add_argument("--llm-subset", action="store_true", help="only the fixed 30-case llm_subset (CI)")
     parser.add_argument("--write-baseline", action="store_true", help="save metrics as eval/baseline.json")
+    parser.add_argument("--llm", action="store_true",
+                        help="also draft the llm_subset and grade the drafts (judge + faithfulness)")
     parser.add_argument("--mock-llm", action="store_true", help="offline mock LLM, no cache, no Groq (checks only)")
     args = parser.parse_args(argv)
 
@@ -447,7 +566,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.limit:
         cases = cases[: args.limit]
     llm = build_llm(args.fill, args.max_live_calls, mock=args.mock_llm)
-    runner = Runner(llm)
+    runner = Runner(llm, draft_subset=args.llm)
     from datetime import datetime
 
     run_at = datetime.now(UTC).isoformat(timespec="seconds")
@@ -455,6 +574,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"scoring {len(cases)} golden cases ({mode} mode)")
     outcomes, stopped = run_all(cases, runner)
     result = assemble(cases, outcomes, llm, run_at)
+    if args.llm and not args.mock_llm:
+        stopped = stopped or add_draft_scores(result, cases, outcomes, args)
     result["llm"] = "mock" if args.mock_llm else "cache"
     result["prompts"] = prompt_versions()
     if stopped:
@@ -470,6 +591,7 @@ def main(argv: list[str] | None = None) -> int:
                                 "category": (o.state.get("classification") or {}).get("rbi_category"),
                                 "verified": o.state.get("verified"), "dedup": o.state.get("dedup"),
                                 "clauses": [x["id"] for x in (o.state.get("retrieval") or {}).get("clauses", [])],
+                                "draft": o.state.get("draft"),
                                 "cache_misses": o.cache_misses, "error": o.error}, default=str) + "\n")
     print(render(result))
     if stopped:
