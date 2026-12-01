@@ -80,8 +80,8 @@ jobs:
       - run: npm run build
 
   scorecard:
-    # The golden-set scorecard + eval gate. Runs only once the LLM cache and baseline
-    # are committed (Stage 5 Session 4); until then it skips with a notice.
+    # The golden-set scorecard + eval gate against eval/baseline.json and eval/thresholds.yaml.
+    # On since Stage 5 (cache + baseline committed 1 Dec 2026); skips with a notice if either is removed.
     runs-on: ubuntu-latest
     needs: [lint]
     services:
