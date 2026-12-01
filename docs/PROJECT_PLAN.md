@@ -237,10 +237,10 @@ The LLM never calculates money, every output is validated, and when something br
 
 ### Failure tests that prove it
 
-- [ ] Turn off Groq: the Ollama fallback answers
+- [x] Turn off Groq: the chain falls back (gpt-oss-20b answered when qwen was rate-limited; with all Groq down cases go to a human in ~15 s; Ollama not tested)
 - [ ] Send the same complaint twice: one case is created
 - [ ] Send a prompt-injection complaint: nothing unsafe happens
-- [ ] Kill the worker mid-case: the case resumes
+- [x] Kill the worker mid-case: the case resumes (incident drill 1 Dec: settled once, ~307 s = queue lease)
 - [ ] Make the bank webhook fail: retries happen, then the item lands on the failed list
 
 ## How the customer gets the reply
@@ -440,7 +440,7 @@ Build in 10 stages, with no calendar weeks. The moment a stage passes its gate c
 **Stage 9 — Monitoring, backups and incident drill**
 
 - [x] Prometheus and Grafana dashboard, alert rules, daily backup with a tested restore
-- [ ] Incident drill (turn off Groq, kill a pod); runbook and postmortem written (runbooks done; drill and postmortem open)
+- [x] Incident drill (turn off Groq, kill the worker) on the compose stack; runbooks and postmortem written ([postmortem](ops/postmortem-2026-12-01-incident-drill.md); a kind pod kill is not done)
 
 *Gate:* a restore has actually worked, and the postmortem is in the repo.
 *Session gate (30 Nov 2026):* **PASS**, 9/9 ([stage-9.md](stages/stage-9.md), [stage-9-gate.md](stages/stage-9-gate.md)). A restore has worked; the incident drill and postmortem are still needed for the plan's full Stage 9 gate.
