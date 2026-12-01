@@ -32,5 +32,8 @@ model_path=$(scripts/fetch_model.sh | sed -n 's/^CLASSIFIER_MODEL_PATH=//p')
 wait_health http://127.0.0.1:8001/health mock-bank 60
 wait_health http://127.0.0.1:8002/health ml-service 300   # first start downloads MiniLM + cross-encoder
 
-(cd services/pipeline-worker && uv sync -q && ML_SERVICE_URL=http://127.0.0.1:8002 uv run python -m riq_pipeline.index_rbi)
+# The RBI index table (and the pgvector extension) normally comes from app.migrate; create just it here.
+(cd services/pipeline-worker && uv sync -q && uv run python -c \
+  'import os, psycopg; c = psycopg.connect(os.environ["DATABASE_URL"], autocommit=True); c.execute(open("sql/rbi_chunks.sql").read())')
+(cd services/pipeline-worker && ML_SERVICE_URL=http://127.0.0.1:8002 uv run python -m riq_pipeline.index_rbi)
 echo "stack ready (repo $ROOT)"
