@@ -575,7 +575,8 @@ def main(argv: list[str] | None = None) -> int:
     outcomes, stopped = run_all(cases, runner)
     result = assemble(cases, outcomes, llm, run_at)
     if args.llm and not args.mock_llm:
-        stopped = stopped or add_draft_scores(result, cases, outcomes, args)
+        judge_stopped = add_draft_scores(result, cases, outcomes, args)  # grade what was drafted, even after a stop
+        stopped = stopped or judge_stopped
     result["llm"] = "mock" if args.mock_llm else "cache"
     result["prompts"] = prompt_versions()
     if stopped:
