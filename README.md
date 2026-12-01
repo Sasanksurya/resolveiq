@@ -69,11 +69,19 @@ cd services/ml-service && uv run pytest && uv run python -m ml_service.train
 |---|---|---|---|---|
 | a) TF-IDF + logistic regression (C=16) | 0.676 | **0.684** | **0.687** | 0.872 |
 | b) MiniLM embeddings + LightGBM | 0.640 | 0.638 | 0.646 | 0.859 |
-| c) Groq zero-shot (`qwen/qwen3.8-27b`) | n/a (no training) | *500/500 rows run; results not written up yet* | | |
+| c) Groq zero-shot (`qwen/qwen3.8-27b`) | n/a (no training) | see the 500-row table below | | |
 
 Test set: 11,146 complaints. The weakest class is "Debt or credit management" (25 test rows, F1 0.10).
 
-**Model (c) has run on all 500 sample rows; its scores will be added here.** Groq's free tier allows about 200k tokens a day for this model (~530 complaints), so (c) runs on a fixed, shuffled, stratified **500-row sample** of the same test set, and (a)/(b) are scored on the same 500 rows for a fair comparison. Answers are cached in `artifacts/llm_cache/`, so a run stopped by the daily limit resumes where it left off. It needs `GROQ_API_KEY` in `.env` (optional `GROQ_MODEL`):
+**Model (c), same 500 rows (1 Dec 2026).** Groq's free tier allows about 200k tokens a day for this model (~530 complaints), so (c) runs on a fixed, shuffled, stratified **500-row sample** of the same test set, and (a)/(b) are scored on the same 500 rows. These numbers are a different denominator from the 11,146-row table above.
+
+| Model (same 500 rows) | Macro-F1 | RBI macro-F1 | Accuracy | Tokens per complaint |
+|---|---|---|---|---|
+| a) TF-IDF + logistic regression | **0.718** | **0.683** | **0.886** | 0 (local) |
+| b) MiniLM + LightGBM | 0.682 | 0.670 | 0.874 | 0 (local) |
+| c) Groq zero-shot (`qwen/qwen3.8-27b`) | **0.718** | 0.663 | 0.884 | 385 |
+
+What (c) showed: zero-shot qwen ties TF-IDF on macro-F1 (0.7176 vs 0.7179) and accuracy, but is 0.02 lower on the RBI-category macro-F1 that the pipeline actually routes on, costs ~385 tokens per complaint and is rate-limited. TF-IDF stays the production classifier; the LLM is used only as a second opinion on low-confidence cases. Answers are cached in `artifacts/llm_cache/`, so a run stopped by the daily limit resumes where it left off. It needs `GROQ_API_KEY` in `.env` (optional `GROQ_MODEL`):
 
 ```bash
 cd services/ml-service && uv run python -m ml_service.llm_eval

@@ -260,7 +260,15 @@ First make a plan and wait for my approval.
 
 ## Progress
 
-- **Session 1 (paused, 29 Nov):** model (c) is at 194/500 rows (Groq daily token limit; a retry later on 29 Nov added only 16). Partial: macro-F1 0.681 vs TF-IDF 0.688 on the same rows, 377 tokens per complaint. Resume on a day with no other qwen use.
+- **Session 1 (done, 1 Dec):** model (c) `complete, 500/500` (overnight script, 30 Nov–1 Dec). Same 500 rows:
+
+  | Model | Macro-F1 | RBI macro-F1 | Accuracy | Tokens/complaint |
+  |---|---|---|---|---|
+  | a) TF-IDF + LogReg | 0.718 | 0.683 | 0.886 | 0 |
+  | b) MiniLM + LightGBM | 0.682 | 0.670 | 0.874 | 0 |
+  | c) Groq zero-shot qwen3.8-27b | 0.718 | 0.663 | 0.884 | 385 |
+
+  (c) ties TF-IDF overall but is lower on RBI macro-F1 and costs tokens, so TF-IDF stays in production.
 - **Session 2 (built without the LLM, 29 Nov):** `eval/golden/golden.jsonl` has 300 rows and passes `--check`. The schema lives in `eval/riq_eval/golden_schema.py` (not `eval/golden/schema.py`), so the code is a package. Still to do: the gpt-oss-20b paraphrase step (needs Groq) and your hand-check of the 50 rows in `eval/golden/HANDCHECK.md`.
 - **Session 3 (done, 30 Nov):** you labelled all 200 pairs (99 dup, 87 not dup, 14 unsure; 150/150 synthetic labels agree with the builder). `dedup_tune` chose **0.81**: precision 0.900 (95% CI 0.75–1.00), recall 0.182. `DEDUP_SIM_THRESHOLD` is now 0.81 in `dedup.py` and `.env.example`, with "provisional" removed. Embedding cosine alone misses most re-filings (5/59 retold, 0/16 other-language pairs caught), so a hybrid rule was added the same day: cosine ≥ 0.81 OR regex facts match (amount + identifier, + date unless missing). Hybrid: precision 0.973, recall 0.727 on all pairs; held-out 50/50 split precision 0.87–0.93, recall 0.86–0.94. Facts are extracted from raw text at intake; identifiers are HMAC-hashed (`DEDUP_HASH_KEY`). New column `riq.cases.dedup_facts` (run `app.migrate`).
 - **Session 4 (built; needs one Groq fill, 29 Nov):** `eval/riq_eval/scorecard.py` + `llm_cache.py`, 43 eval tests passing. Decision: LLM second opinions are **cached once** (you chose this over a keyword fallback), because 288/300 golden complaints trigger one. Next: `uv run python -m riq_eval.scorecard --fill --max-live-calls 150` on two Groq days (~191k tokens in all, main model only), then `--write-baseline`. `thresholds.yaml` is set from that first valid run; the floors aren't guessed beforehand. The Session 6 CI plan changes too: the "every push" scorecard replays the committed cache, so it needs no Groq unless the classify prompt changes.

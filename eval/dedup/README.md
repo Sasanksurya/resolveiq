@@ -1,6 +1,18 @@
 # De-duplication tuning (200 hand-labelled pairs)
 
-This tunes the "possible duplicate" rule in `services/pipeline-worker/riq_pipeline/dedup.py`: same customer, within `DEDUP_WINDOW_DAYS`, and embedding cosine ≥ `DEDUP_SIM_THRESHOLD`. The current 0.85 is provisional until this is done. Exact duplicates (same customer + same txn ref) never reach this rule, so no pair shows a txn ref.
+This tunes the "possible duplicate" rule in `services/pipeline-worker/riq_pipeline/dedup.py`: same customer, within `DEDUP_WINDOW_DAYS`, and either embedding cosine ≥ `DEDUP_SIM_THRESHOLD` **or** a regex facts match (hybrid rule, since 30 Nov). Exact duplicates (same customer + same txn ref) never reach this rule, so no pair shows a txn ref.
+
+## Summary (30 Nov 2026)
+
+- **Labels:** 200 pairs, labelled blind: 99 duplicate, 87 not, 14 unsure (left out). On the 150 synthetic pairs your labels agreed with the builder's intent 150/150.
+- **Threshold: 0.81** (was a provisional 0.85): the lowest cosine with precision ≥ 0.90. Cosine alone is precise but misses most re-filings: precision 0.900 (95% CI 0.75–1.00), recall **0.182**. It caught 5 of 59 retold complaints and 0 of 16 told in another language.
+- **Hybrid rule at 0.81** (cosine **or** same amount + identifier, + date unless one side has none): precision **0.973** (0.931–1.000), recall **0.727**. Facts alone: precision 1.000, recall 0.586.
+- **Held-out check** (threshold chosen on one half, measured on the other, both directions): hybrid precision 0.87–0.93, recall 0.86–0.94; cosine only precision 0.82–1.00, recall 0.14–0.54. These are the honest numbers; the all-pairs ones are optimistic.
+- **No false alarms on the hard negatives** at 0.81: 0 flagged out of 50 same-customer/other-type, 6 same-customer/same-type and 19 wrong-UPI-ID pairs. Both false positives are real CFPB pairs (cosine 0.896 and 0.846).
+- **What still gets missed** (27 pairs): re-filings retold in different words with no shared amount or identifier, and CFPB pairs, which never match on facts because CFPB masks dates as XX/XX/XXXX.
+- **Caveats:** the regex was written knowing the mock bank's phrasing, so facts numbers on synthetic pairs are likely optimistic; 200 pairs gives wide confidence intervals. A re-chosen hybrid threshold of 0.71 would give recall 0.899 at precision 0.908; the pipeline keeps 0.81 to favour precision.
+
+Full numbers: [`tune_report.md`](tune_report.md).
 
 ## Steps
 
