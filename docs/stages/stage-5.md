@@ -260,12 +260,35 @@ First make a plan and wait for my approval.
 
 ## Progress
 
-- **Session 1 (paused, 29 Nov):** model (c) is at 194/500 rows (Groq daily token limit; a retry later on 29 Nov added only 16). Partial: macro-F1 0.681 vs TF-IDF 0.688 on the same rows, 377 tokens per complaint. Resume on a day with no other qwen use.
+- **Session 1 (done, 1 Dec):** model (c) `complete, 500/500` (overnight script, 30 Nov–1 Dec). Same 500 rows:
+
+  | Model | Macro-F1 | RBI macro-F1 | Accuracy | Tokens/complaint |
+  |---|---|---|---|---|
+  | a) TF-IDF + LogReg | 0.718 | 0.683 | 0.886 | 0 |
+  | b) MiniLM + LightGBM | 0.682 | 0.670 | 0.874 | 0 |
+  | c) Groq zero-shot qwen3.8-27b | 0.718 | 0.663 | 0.884 | 385 |
+
+  (c) ties TF-IDF overall but is lower on RBI macro-F1 and costs tokens, so TF-IDF stays in production.
 - **Session 2 (built without the LLM, 29 Nov):** `eval/golden/golden.jsonl` has 300 rows and passes `--check`. The schema lives in `eval/riq_eval/golden_schema.py` (not `eval/golden/schema.py`), so the code is a package. Still to do: the gpt-oss-20b paraphrase step (needs Groq) and your hand-check of the 50 rows in `eval/golden/HANDCHECK.md`.
 - **Session 3 (done, 30 Nov):** you labelled all 200 pairs (99 dup, 87 not dup, 14 unsure; 150/150 synthetic labels agree with the builder). `dedup_tune` chose **0.81**: precision 0.900 (95% CI 0.75–1.00), recall 0.182. `DEDUP_SIM_THRESHOLD` is now 0.81 in `dedup.py` and `.env.example`, with "provisional" removed. Embedding cosine alone misses most re-filings (5/59 retold, 0/16 other-language pairs caught), so a hybrid rule was added the same day: cosine ≥ 0.81 OR regex facts match (amount + identifier, + date unless missing). Hybrid: precision 0.973, recall 0.727 on all pairs; held-out 50/50 split precision 0.87–0.93, recall 0.86–0.94. Facts are extracted from raw text at intake; identifiers are HMAC-hashed (`DEDUP_HASH_KEY`). New column `riq.cases.dedup_facts` (run `app.migrate`).
 - **Session 4 (built; needs one Groq fill, 29 Nov):** `eval/riq_eval/scorecard.py` + `llm_cache.py`, 43 eval tests passing. Decision: LLM second opinions are **cached once** (you chose this over a keyword fallback), because 288/300 golden complaints trigger one. Next: `uv run python -m riq_eval.scorecard --fill --max-live-calls 150` on two Groq days (~191k tokens in all, main model only), then `--write-baseline`. `thresholds.yaml` is set from that first valid run; the floors aren't guessed beforehand. The Session 6 CI plan changes too: the "every push" scorecard replays the committed cache, so it needs no Groq unless the classify prompt changes.
 - **Session 6 (CI, built overnight 30 Nov):** `ci.yml` (lint, pytest ×6, frontend, scorecard gate) and `llm-eval.yml` (30-case subset on prompt/pipeline PRs). The classifier is published as the `classifier-v2` release with a pinned SHA-256. The scorecard and LLM jobs skip until the cache and baseline are committed and the `GROQ_API_KEY` secret is added. Branch protection on `main` is not set yet (it's a repo setting you change).
 
+- **Session 4 (done, 1 Dec):** cache filled (valid 300/300 replay, 0 misses); `eval/baseline.json` + `eval/thresholds.yaml` committed; the CI `scorecard` job runs and gates every push.
+- **Session 5 (done except calibration, 4 Dec):** `riq_eval/judge.py` (gpt-oss-20b rubric + RAGAS-style faithfulness, no `ragas` package), `scorecard --llm`. On the 30-case subset: 22 drafts, 17 pass guardrails (0.773), expected clause cited 1.0, faithfulness 0.987 (15 drafts; 2 recorded judge errors), judge "uses only given facts" 1.0, "cites the right rule" 0.706. In the baseline with floors. **Open:** the 30-draft human calibration of the judge and the 100-draft "correct rule cited" run.
+
 ## Gate result
 
-*Not run yet.*
+**Local gate PASS 7/7 (4 Dec 2026, `scripts/stage5_gate.sh`)**; CI on PR #3 all green (incl. `scorecard` and `llm-subset`). Details: [STAGE5_FINISH_REPORT.md](../STAGE5_FINISH_REPORT.md).
+
+| Check | Result |
+|---|---|
+| 1 eval unit tests (57) | PASS |
+| 2 full scorecard valid + gate vs baseline | PASS |
+| 3 worse de-dup (`DEDUP_SIM_THRESHOLD=0.5`) blocked: duplicate flags correct 0.955 → 0.448 | PASS |
+| 4 changed prompt can't pass unscored (invalid run fails) | PASS |
+| 5 baseline holds LLM subset metrics | PASS |
+| 6 LLM subset replay valid + gate | PASS |
+| 7 model (c) 500/500 | PASS |
+
+Not yet done from Session 7: the GitHub bad-prompt PR blocked by a required check (branch protection skipped by decision; needs ~60k qwen tokens).

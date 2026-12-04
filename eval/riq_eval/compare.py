@@ -34,6 +34,8 @@ LOWER_IS_BETTER = set(_R["lower_is_better"])
 NOT_GATED = set(_R["not_gated"])
 RATE_TOLERANCE = float(_R["rate_tolerance"])
 COUNT_TOLERANCE = int(_R["count_tolerance"])
+LLM_RATE_TOLERANCE = float(_R.get("llm_rate_tolerance", _R["rate_tolerance"]))
+LLM_PREFIXES = ("judge_", "draft_", "faithfulness", "correct_rule_cited")
 
 
 def load_thresholds(path: Path = THRESHOLDS_PATH) -> dict:
@@ -57,7 +59,8 @@ def compare(current: dict, baseline: dict, thresholds: dict | None = None) -> li
             verdict = "FAIL: missing" if base is not None else "ok (not measured)"
         else:
             lower = key in LOWER_IS_BETTER
-            tol = COUNT_TOLERANCE if isinstance(now, int) and not isinstance(now, bool) else RATE_TOLERANCE
+            rate_tol = LLM_RATE_TOLERANCE if key.startswith(LLM_PREFIXES) else RATE_TOLERANCE
+            tol = COUNT_TOLERANCE if isinstance(now, int) and not isinstance(now, bool) else rate_tol
             if base is not None and ((now > base + tol) if lower else (now < base - tol)):
                 verdict = f"FAIL: worse than baseline by more than {tol}"
             limit = thresholds.get(key)

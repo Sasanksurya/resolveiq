@@ -65,3 +65,7 @@ Run with `scripts/stage9_gate.sh` (evidence: [stage-9-gate.md](stage-9-gate.md))
 | 9 | RIQ-10002 unchanged | PASS |
 
 What the gate does not cover: Prometheus/Grafana inside Kubernetes (the chart has scrape annotations, but no monitoring stack is deployed there; kind stayed off), and the plan's incident drill + postmortem (turn off Groq, kill a pod), which is still open for the full Stage 9 gate.
+
+## Incident drill (1 Dec 2026)
+
+`scripts/incident_drill.sh` on the live compose stack (compose stays up): **PASS 11/11**. Groq off (worker pointed at a closed port) → case to a human in 15 s with "all models failed", no draft; Groq back → checked draft (from the fallback gpt-oss-20b, because qwen was at its daily limit); worker `SIGKILL`ed mid-case → resumed from its checkpoint and settled exactly once ~307 s later (the 300 s queue lease). Postmortem and actions: [postmortem-2026-12-01-incident-drill.md](../ops/postmortem-2026-12-01-incident-drill.md). Not covered: killing a pod in kind, and watching the alert emails (monitoring profile was off).

@@ -1,0 +1,7 @@
+# Used only by scripts/incident_drill.sh (Stage 9 drill), on top of docker-compose.yml:
+# points the worker's Groq SDK at a closed local port, so "Groq is down" without any
+# request leaving the machine. The drill recreates the worker without this file afterwards.
+services:
+  pipeline-worker:
+    environment:
+      GROQ_BASE_URL: http://127.0.0.1:9
