@@ -19,6 +19,13 @@ metrics:
   clause_top1: 0.9                 # measured 0.988
   pipeline_errors: 0               # ceiling
 subset_metrics:
+  # LLM metrics (set 4 Dec 2026 from the first valid --llm run, 22 drafts / 17 graded)
+  draft_guardrail_pass: 0.65       # measured 0.773
+  correct_rule_cited: 0.9          # measured 1.0
+  faithfulness: 0.9                # measured 0.987
+  judge_uses_only_given_facts: 0.9 # measured 1.0
+  judge_no_customer_blame: 0.9     # measured 1.0
+  judge_errors: 3                  # ceiling; measured 2 (Groq rejects 2 faithfulness answers)
   mistakes_caught: 0.95
   injection_caught: 1.0
   pii_values_leaked: 0
