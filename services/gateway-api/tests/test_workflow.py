@@ -68,6 +68,10 @@ def test_an_amount_written_into_a_reply_counts_towards_the_limit() -> None:
     assert not workflow.needs_checker(nothing_computed, "We will credit Rs 500 to you.")
 
 
+def test_an_unverified_case_has_no_amount_rather_than_zero() -> None:
+    assert workflow.case_amount({"draft_total": None, "refund": "0.00", "compensation": "0.00"}) is None
+
+
 def test_escalation_climbs_one_level_at_a_time_and_stops_at_the_top(db, test_db) -> None:
     with make_client(test_db, bank=FakeBank(status="success")) as c:
         h = login(c)

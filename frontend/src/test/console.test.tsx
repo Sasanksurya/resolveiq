@@ -24,6 +24,14 @@ describe("verified facts table", () => {
     expect(screen.getByTestId("fact-Total to credit")).toHaveTextContent(/^—$/);
   });
 
+  it("shows a dash, not zero rupees, when nothing was verified", () => {
+    const base = makeCase().verified!;
+    render(<FactsTable verified={{ ...base, verified: false, refund: "0.00", compensation: "0.00" }} draftFacts={null} />);
+    for (const name of ["Refund", "Compensation", "Total to credit"]) {
+      expect(screen.getByTestId(`fact-${name}`)).toHaveTextContent(/^—$/);
+    }
+  });
+
   it("console source never converts or rounds numbers", () => {
     const sources = import.meta.glob(["../**/*.tsx", "../**/*.ts", "!../test/**"], { query: "?raw", import: "default", eager: true });
     const offenders = Object.entries(sources).filter(([, src]) => /parseFloat|toFixed|Math\.round|Number\(\s*\w*\.(refund|compensation|total)/.test(src as string));
