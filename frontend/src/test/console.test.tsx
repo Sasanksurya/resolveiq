@@ -11,10 +11,10 @@ describe("verified facts table", () => {
     const c = makeCase();
     render(<FactsTable verified={c.verified!} draftFacts={c.draft!.facts} />);
     const table = screen.getByRole("table", { name: "verified facts" });
-    expect(within(table).getByTestId("fact-Refund")).toHaveTextContent(/^Rs 16949\.82$/);
-    expect(within(table).getByTestId("fact-Compensation")).toHaveTextContent(/^Rs 700\.00$/);
-    expect(within(table).getByTestId("fact-Total to credit")).toHaveTextContent(/^Rs 17649\.82$/);
-    expect(within(table).getByTestId("fact-Credit by")).toHaveTextContent("2026-11-29");
+    expect(within(table).getByTestId("fact-Refund")).toHaveTextContent(/^₹16,949\.82$/);
+    expect(within(table).getByTestId("fact-Compensation")).toHaveTextContent(/^₹700\.00$/);
+    expect(within(table).getByTestId("fact-Total to credit")).toHaveTextContent(/^₹17,649\.82$/);
+    expect(within(table).getByTestId("fact-Credit by")).toHaveTextContent("29-Nov-2026");
     expect(screen.getByText(/computed by code/i)).toBeInTheDocument();
   });
 

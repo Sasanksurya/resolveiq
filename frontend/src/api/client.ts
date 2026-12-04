@@ -19,6 +19,16 @@ export type ComplaintAccepted = Schemas["ComplaintAccepted"];
 export type DecisionOut = Schemas["DecisionOut"];
 /** Customer-safe status of one complaint ("My complaints"). */
 export type CustomerCase = Schemas["CaseStatus"];
+export type Dashboard = Schemas["Dashboard"];
+export type MisReport = Schemas["MisReport"];
+export type Quality = Schemas["Quality"];
+export type AssistantReply = Schemas["Reply"];
+
+/** How long the console waits for the gateway before saying so. */
+export const TIMEOUT_MS = 20_000;
+const SLOW_TIMEOUT_MS = 60_000; // calls that wait on a model or the pipeline
+export const TIMED_OUT =
+  "The server did not answer in time. Your action may or may not have been applied: reload before trying again.";
 
 export class ApiError extends Error {
   constructor(
@@ -40,15 +50,23 @@ export function setUnauthorizedHandler(handler: () => void): void {
   onUnauthorized = handler;
 }
 
-async function request<T>(path: string, init: RequestInit & { token?: string } = {}): Promise<T> {
-  const { token, headers, ...rest } = init;
+type Init = RequestInit & { token?: string; timeoutMs?: number };
+
+async function request<T>(path: string, init: Init = {}): Promise<T> {
+  const { token, headers, timeoutMs = TIMEOUT_MS, ...rest } = init;
   const response = await fetch(path, {
     ...rest,
+    signal: AbortSignal.timeout(timeoutMs),
     headers: {
       ...(rest.body ? { "Content-Type": "application/json" } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...headers,
     },
+  }).catch((error: unknown) => {
+    if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
+      throw new ApiError(0, TIMED_OUT);
+    }
+    throw error;
   });
   const body = response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) {
@@ -69,7 +87,7 @@ export const api = {
     request<CaseDetail>(`/v1/cases/${encodeURIComponent(caseId)}`, { token }),
 
   approve: (token: string, caseId: string) =>
-    request<DecisionOut>(`/v1/cases/${encodeURIComponent(caseId)}/approve`, { method: "POST", token }),
+    request<DecisionOut>(`/v1/cases/${encodeURIComponent(caseId)}/approve`, { method: "POST", token, timeoutMs: SLOW_TIMEOUT_MS }),
 
   edit: (token: string, caseId: string, body: string) =>
     request<DecisionOut>(`/v1/cases/${encodeURIComponent(caseId)}/edit`, {
@@ -84,6 +102,29 @@ export const api = {
       token,
       body: JSON.stringify({ note }),
     }),
+
+  check: (token: string, caseId: string, decision: "approve" | "return", note: string | null) =>
+    request<DecisionOut>(`/v1/cases/${encodeURIComponent(caseId)}/check`, {
+      method: "POST",
+      token,
+      timeoutMs: SLOW_TIMEOUT_MS,
+      body: JSON.stringify({ decision, note }),
+    }),
+
+  ask: (token: string, caseId: string, question: string) =>
+    request<AssistantReply>(`/v1/cases/${encodeURIComponent(caseId)}/assistant`, {
+      method: "POST",
+      token,
+      timeoutMs: SLOW_TIMEOUT_MS,
+      body: JSON.stringify({ question }),
+    }),
+
+  dashboard: (token: string) => request<Dashboard>("/v1/dashboard", { token }),
+
+  mis: (token: string, start: string, end: string) =>
+    request<MisReport>(`/v1/reports/mis?start=${start}&end=${end}`, { token }),
+
+  quality: (token: string) => request<Quality>("/v1/quality", { token }),
 
   /** Customer view: one customer's complaints with their status messages (no complaint text). */
   myComplaints: (customerId: number) =>

@@ -2,20 +2,21 @@
 // Every amount and date here was computed by code on the server (Verify + money.py);
 // this component only displays strings. If a total isn't provided, it is not calculated.
 import type { DraftFacts, VerifiedFacts } from "../api/client";
+import { day } from "../lib/format";
 import { Card, label, rupees } from "./ui";
 
 export function FactsTable({ verified, draftFacts }: { verified: VerifiedFacts; draftFacts?: DraftFacts | null }) {
   const rows: [string, string][] = [
     ["Mistake found", verified.verified ? label(verified.mistake_type) : "not verified"],
     ["Transaction", verified.txn_ref ?? "—"],
-    ["Transaction date", verified.txn_date ?? "—"],
+    ["Transaction date", day(verified.txn_date)],
     ["Refund", rupees(verified.refund)],
     ["Compensation", rupees(verified.compensation)],
     ["Total to credit", rupees(draftFacts?.total)],
-    ["RBI reversal deadline", verified.deadline ? `${verified.deadline} (T+${verified.tat_days})` : "no TAT applies"],
+    ["RBI reversal deadline", verified.deadline ? `${day(verified.deadline)} (T+${verified.tat_days})` : "no TAT applies"],
     ["Days late", String(verified.delay_days)],
-    ["Credit by", draftFacts?.credit_by ?? "—"],
-    ["As of", verified.as_of_date],
+    ["Credit by", day(draftFacts?.credit_by)],
+    ["As of", day(verified.as_of_date)],
   ];
   return (
     <Card title="Verified facts" note="Computed by code, shown exactly as returned">
