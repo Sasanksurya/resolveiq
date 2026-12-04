@@ -22,7 +22,10 @@ Every case has an append-only history in `riq.audit_log` (`case_id`, `actor`, `a
 | `pipeline_failed` | a job was dead-lettered | reason |
 | `approved` | a person approved the draft | decision: who (actor), when |
 | `edited_and_approved` | a person edited and approved | who, when, body length (the body itself is in `final_reply`) |
-| `escalated` | a person escalated | who, note |
+| `escalated` | a person escalated | who, new level, note |
+| `sent_to_checker` | over the maker-checker limit | maker, action |
+| `returned` | the checker sent it back | who, reason |
+| `assistant_asked` | someone asked the case assistant | redacted question, refused, answered by |
 
 Also recorded outside the audit log: the outbox (`riq.outbox`: each message, webhook and status update with attempts and last error), the queue's dead-letter list, and one `llm_call` log line per LLM attempt.
 

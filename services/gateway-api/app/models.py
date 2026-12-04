@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -12,7 +13,7 @@ from riq_pipeline.draft import DraftResult
 from riq_pipeline.retrieve import Retrieval
 from riq_pipeline.schemas import VerifiedFacts
 
-Status = Literal["received", "processing", "awaiting_approval", "needs_human", "approved",
+Status = Literal["received", "processing", "awaiting_approval", "needs_human", "pending_checker", "approved",
                  "edited_and_approved", "escalated"]
 
 
@@ -63,6 +64,13 @@ class CaseSummary(BaseModel):
     mistake_type: str | None = None
     rbi_deadline: date | None = None  # RBI reversal deadline (T + TAT), from Verify; None if no TAT applies
     delay_days: int | None = None     # days past that deadline, from Verify
+    amount: Decimal | None = None     # money code computed for the case (workflow.case_amount)
+    needs_checker: bool = False       # over the maker-checker limit
+    escalation_level: int = 1
+    level_name: str = "L1"
+    maker: str | None = None
+    stalled: bool = False             # pipeline timed out
+    decided_at: datetime | None = None
 
 
 class AuditEntry(BaseModel):
@@ -86,14 +94,78 @@ class CaseDetail(CaseSummary):
     retrieval: Retrieval | None
     draft: DraftResult | None
     final_reply: str | None
+    proposed_reply: str | None = None
     decided_by: str | None
-    decided_at: datetime | None
     audit: list[AuditEntry]
 
 
 class DecisionOut(BaseModel):
     case_id: str
     status: Status
+
+
+class CheckIn(BaseModel):
+    decision: Literal["approve", "return"]
+    note: str | None = Field(default=None, max_length=500)
+
+
+class AssistantIn(BaseModel):
+    question: str = Field(min_length=3, max_length=300)
+
+
+class Count(BaseModel):
+    key: str
+    count: int
+
+
+class Dashboard(BaseModel):
+    total: int
+    open: int
+    resolved: int
+    with_checker: int
+    breached: int
+    at_risk: int
+    stalled: int
+    open_amount: Decimal
+    resolved_amount: Decimal
+    resolution_days: int
+    by_status: list[Count]
+    by_category: list[Count]
+    by_level: list[Count]
+
+
+class MisCounts(BaseModel):
+    pending_start: int
+    received: int
+    disposed: int
+    pending_end: int
+    pending_over_limit: int
+
+
+class MisRow(MisCounts):
+    category: str
+
+
+class MisReport(BaseModel):
+    start: date
+    end: date
+    limit_days: int
+    rows: list[MisRow]
+    totals: MisCounts
+
+
+class QualityMetric(BaseModel):
+    name: str
+    set: Literal["full", "subset"]
+    value: float | None
+    limit: float
+    kind: Literal["floor", "ceiling"]
+    passed: bool | None
+
+
+class Quality(BaseModel):
+    run_at: datetime | None
+    metrics: list[QualityMetric]
 
 
 class StatusMessage(BaseModel):

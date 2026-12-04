@@ -755,3 +755,16 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **`scorecard.py`:** rubric and faithfulness are graded separately, so one failing keeps the other; new `faithfulness_graded` count.
 - **`scripts/stage5_gate.sh` check 3:** the first "worse pipeline" (`RETRIEVE_TOP_K=1`) only moved a metric by 1.2 points, inside the tolerance, so the gate correctly passed it. Now uses `DEDUP_SIM_THRESHOLD=0.5` (duplicate-flag precision falls to 0.45). *Key concept:* *a regression test must regress* (check that your "bad" input is actually bad).
 - **`docs/STAGE5_FINISH_REPORT.md`:** what was done, every number, decisions, and what's left.
+
+### UI build, part 1: Signature v2, maker-checker, escalation and reports
+
+- **`gateway-api/app/workflow.py`:** who may close a case: over Rs 10,000 needs a maker and a different manager as checker; escalation climbs L1, L2, Nodal, Principal Nodal; a run stuck in processing is flagged. *Key concepts:* *maker-checker (four-eyes)*; *compare-and-set* (apply a change only if the row is still what you read).
+- **`gateway-api/app/reports.py`:** dashboard counts, the complaint MIS report and the Quality page, all counted by SQL or Python. *Key concept:* *opening + received - disposed = pending* (a report that must reconcile).
+- **`gateway-api/app/assistant.py` + `config/prompts/case_assistant.md`:** a read-only case assistant; code answers the common questions, the model the rest, and an answer with an invented amount is discarded. *Key concept:* *output guardrail*.
+- **`gateway-api/tests/test_workflow.py`:** tests for all of the above.
+- **`frontend/src/lib/format.ts`:** rupee grouping and dates by rearranging text, so the browser never does money maths.
+- **`frontend/src/lib/pipeline.ts`:** turns a case into the seven passed / flagged / stopped steps.
+- **`components/Shell.tsx`, `CustomerShell.tsx`:** the staff frame (dark rail) and the customer frame.
+- **`components/Hero.tsx`, `Decision.tsx`, `Assistant.tsx`:** the case header with the gold total, the officer's actions, the assistant panel.
+- **`pages/CasePrint.tsx`, `Dashboard.tsx`, `Escalations.tsx`, `Mis.tsx`, `Quality.tsx`:** print record, overview, escalation board, MIS report (CSV and print), evaluation results.
+- **`frontend/src/test/signature.test.tsx`:** tests for formatting, result states, maker-checker, timeouts and the new pages.

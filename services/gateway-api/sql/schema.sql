@@ -37,6 +37,17 @@ CREATE TABLE IF NOT EXISTS riq.cases (
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE riq.cases ADD COLUMN IF NOT EXISTS dedup_facts JSONB;  -- added in Stage 5 (hybrid de-dup)
+-- UI build: escalation chain and maker-checker (workflow.py). Additive; safe to re-run.
+ALTER TABLE riq.cases ADD COLUMN IF NOT EXISTS escalation_level INT NOT NULL DEFAULT 1
+    CHECK (escalation_level BETWEEN 1 AND 4);
+ALTER TABLE riq.cases ADD COLUMN IF NOT EXISTS maker TEXT;            -- who proposed the reply
+ALTER TABLE riq.cases ADD COLUMN IF NOT EXISTS maker_action TEXT;     -- approve | edit
+ALTER TABLE riq.cases ADD COLUMN IF NOT EXISTS proposed_reply TEXT;   -- waiting for the checker
+ALTER TABLE riq.cases ADD COLUMN IF NOT EXISTS pending_from TEXT;     -- status to go back to if returned
+ALTER TABLE riq.cases DROP CONSTRAINT IF EXISTS cases_status_check;
+ALTER TABLE riq.cases ADD CONSTRAINT cases_status_check CHECK (status IN (
+    'received', 'processing', 'awaiting_approval', 'needs_human', 'pending_checker',
+    'approved', 'edited_and_approved', 'escalated'));
 CREATE INDEX IF NOT EXISTS cases_status_idx ON riq.cases (status, created_at DESC);
 CREATE INDEX IF NOT EXISTS cases_customer_idx ON riq.cases (customer_id, created_at DESC);
 
