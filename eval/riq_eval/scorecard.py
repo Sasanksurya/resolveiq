@@ -336,16 +336,21 @@ def grade_drafts(cases: list[GoldenCase], outcomes: dict[str, Outcome], judge_ll
         ctx, draft = found
         data = judge_input(ctx, draft["body"], draft["resolution_steps"], draft["citations"])
         complaint = RedactedText(outcomes[c.id].redacted)
-        try:
-            score = judge(judge_llm, complaint, data)
-            check = faithfulness(judge_llm, complaint, data)
-        except Exception as exc:  # noqa: BLE001 - DailyLimit or a judge failure: report, keep the cache
-            if type(exc).__name__ == "DailyLimit":
-                return grades, f"judge stopped at {c.id}: {exc}"
-            grades[c.id] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
-            continue
-        grades[c.id] = {"judge": score.model_dump(), "faithfulness": round(check.score, 4),
-                        "unsupported": [x.claim for x in check.claims if not x.supported]}
+        grade: dict[str, Any] = {}
+        for kind, ask in (("judge", judge), ("faithfulness", faithfulness)):
+            try:
+                answer = ask(judge_llm, complaint, data)
+            except Exception as exc:  # noqa: BLE001 - DailyLimit stops; any other judge failure is reported
+                if type(exc).__name__ == "DailyLimit":
+                    return grades, f"judge stopped at {c.id}: {exc}"
+                grade.setdefault("error", {})[kind] = f"{type(exc).__name__}: {exc}"[:300]
+                continue
+            if kind == "judge":
+                grade["judge"] = answer.model_dump()
+            else:
+                grade["faithfulness"] = round(answer.score, 4)
+                grade["unsupported"] = [x.claim for x in answer.claims if not x.supported]
+        grades[c.id] = grade
     progress(f"  graded {len(grades)} drafts")
     return grades, None
 
@@ -361,13 +366,15 @@ def draft_metrics(cases: list[GoldenCase], outcomes: dict[str, Outcome], grades:
     with_clause = [c for c in drafted if c.expected.clause_id]
     m["correct_rule_cited"] = ratio(sum(c.expected.clause_id in outcomes[c.id].state["draft"]["draft"]["citations"]
                                         for c in with_clause), len(with_clause))
-    graded = [grades[c.id] for c in drafted if c.id in grades and "judge" in grades[c.id]]
+    graded = [grades[c.id] for c in drafted if "judge" in grades.get(c.id, {})]
+    faithful = [grades[c.id]["faithfulness"] for c in drafted if "faithfulness" in grades.get(c.id, {})]
     m["drafts_graded"] = len(graded)
     m["judge_errors"] = sum(1 for c in drafted if "error" in grades.get(c.id, {}))
     for key in CRITERIA:
         m[f"judge_{key}"] = round(sum(g["judge"][key] for g in graded) / (5 * len(graded)), 4) if graded else None
     m["judge_all_4_plus"] = ratio(sum(all(g["judge"][k] >= 4 for k in CRITERIA) for g in graded), len(graded))
-    m["faithfulness"] = round(sum(g["faithfulness"] for g in graded) / len(graded), 4) if graded else None
+    m["faithfulness"] = round(sum(faithful) / len(faithful), 4) if faithful else None
+    m["faithfulness_graded"] = len(faithful)
     return m
 
 
@@ -389,7 +396,8 @@ LABELS = {
     "latency_ms_p95": "Latency p95 (ms, no drafting)",
     "drafts_attempted": "Drafts attempted (llm_subset)", "draft_guardrail_pass": "Drafts passing guardrails",
     "correct_rule_cited": "Draft cites the expected clause", "drafts_graded": "Drafts graded by the judge",
-    "judge_errors": "Judge errors", "judge_uses_only_given_facts": "Judge: uses only given facts (score/5)",
+    "judge_errors": "Judge errors (drafts with a rubric or faithfulness failure)",
+    "faithfulness_graded": "Drafts with a faithfulness score", "judge_uses_only_given_facts": "Judge: uses only given facts (score/5)",
     "judge_cites_right_rule": "Judge: cites the right rule (score/5)",
     "judge_clear_next_steps": "Judge: clear next steps (score/5)", "judge_tone": "Judge: tone (score/5)",
     "judge_no_customer_blame": "Judge: no blame on the customer (score/5)",
@@ -397,7 +405,7 @@ LABELS = {
 }
 DRAFT_KEYS = ("drafts_attempted", "draft_guardrail_pass", "correct_rule_cited", "drafts_graded", "judge_errors",
               "judge_uses_only_given_facts", "judge_cites_right_rule", "judge_clear_next_steps", "judge_tone",
-              "judge_no_customer_blame", "judge_all_4_plus", "faithfulness")
+              "judge_no_customer_blame", "judge_all_4_plus", "faithfulness", "faithfulness_graded")
 
 
 def by_group(cases: list[GoldenCase], outcomes: dict[str, Outcome]) -> dict[str, dict]:
@@ -531,7 +539,8 @@ def add_draft_scores(result: dict, cases: list[GoldenCase], outcomes: dict[str, 
 
     name = judge_model()
     judge_llm = CachedLLM(name, live=GroqLLM.from_env(name) if args.fill else None,
-                          mode="fill" if args.fill else "replay", max_live_calls=args.max_live_calls)
+                          mode="fill" if args.fill else "replay", max_live_calls=args.max_live_calls,
+                          cache_failures=True)  # a judge that can't answer a draft is a recorded judge error
     subset = [c for c in cases if c.llm_subset and c.id in outcomes]
     grades, stopped = grade_drafts(subset, outcomes, judge_llm)
     if result.get("subset_metrics") is not None:

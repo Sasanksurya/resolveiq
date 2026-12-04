@@ -17,6 +17,7 @@ not_gated:               # reported, but not a pass/fail signal
   - duplicate_flags
   - drafts_attempted
   - drafts_graded
+  - faithfulness_graded
   - latency_ms_p50
   - latency_ms_p95
   - stage_ms_p95

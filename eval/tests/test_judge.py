@@ -60,3 +60,55 @@ def test_llm_metrics_get_the_looser_tolerance() -> None:
                                                   {"faithfulness": 0.9, "mistakes_caught": 0.98}))
     assert rows["faithfulness"] == "ok"
     assert rows["mistakes_caught"].startswith("FAIL")
+
+
+def test_a_judge_failure_on_the_same_input_is_cached_and_replayed(tmp_path) -> None:
+    from riq_eval.llm_cache import CachedLLM, RecordedFailure
+    from riq_pipeline.llm import LLMFailed
+    from riq_pipeline.redact import RedactedText
+
+    class Rejects:
+        name, calls = "judge/model", 0
+
+        def ask(self, system, complaint, schema, context=""):
+            self.calls += 1
+            raise LLMFailed("call failed: BadRequestError: 400 json_validate_failed")
+
+    live, path = Rejects(), tmp_path / "c.jsonl"
+    fill = CachedLLM("judge/model", live=live, mode="fill", path=path, cache_failures=True)
+    with pytest.raises(RecordedFailure):
+        fill.ask("sys", RedactedText("x"), ClaimCheck, "ctx")
+    replay = CachedLLM("judge/model", mode="replay", path=path)
+    with pytest.raises(RecordedFailure):
+        replay.ask("sys", RedactedText("x"), ClaimCheck, "ctx")
+    assert live.calls == 1 and replay.stats.hits == 1 and replay.stats.misses == 0
+
+
+def test_quota_errors_are_never_cached_as_failures(tmp_path) -> None:
+    from riq_eval.llm_cache import CachedLLM
+    from riq_pipeline.llm import LLMFailed
+    from riq_pipeline.redact import RedactedText
+
+    class Busy:
+        name = "judge/model"
+
+        def ask(self, system, complaint, schema, context=""):
+            raise LLMFailed("call failed: 503 service unavailable")
+
+    llm = CachedLLM("judge/model", live=Busy(), mode="fill", path=tmp_path / "c.jsonl", cache_failures=True)
+    with pytest.raises(LLMFailed):
+        llm.ask("sys", RedactedText("x"), ClaimCheck, "ctx")
+    assert not (tmp_path / "c.jsonl").exists()
+
+
+def test_rubric_is_kept_when_only_faithfulness_failed() -> None:
+    expected = _case("A", None).expected.clause_id or "X"
+    cases = [_case("A", expected), _case("B", expected)]
+    outcomes = {"A": _outcome("A", "drafted", [expected]), "B": _outcome("B", "drafted", [expected])}
+    judged = {k: 5 for k in ("uses_only_given_facts", "cites_right_rule", "clear_next_steps", "tone",
+                             "no_customer_blame")}
+    grades = {"A": {"judge": judged, "faithfulness": 0.9},
+              "B": {"judge": judged, "error": {"faithfulness": "RecordedFailure: json_validate_failed"}}}
+    m = sc.draft_metrics(cases, outcomes, grades)
+    assert m["drafts_graded"] == 2 and m["faithfulness_graded"] == 1
+    assert m["faithfulness"] == 0.9 and m["judge_errors"] == 1

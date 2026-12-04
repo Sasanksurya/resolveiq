@@ -231,3 +231,21 @@ def test_gate_applies_floors_and_ceilings() -> None:
                                         {"mistakes_caught": 0.9, "false_blame_rate": 0.1})}
     assert rows["mistakes_caught"].startswith("FAIL: below floor")
     assert rows["false_blame_rate"].startswith("FAIL: above ceiling")
+
+
+def test_a_per_minute_limit_waits_and_retries_the_same_model(tmp_path) -> None:
+    minute = LLMFailed("qwen: call failed: RateLimitError: 429 on output tokens per minute (OTPM): "
+                       "Please try again in 7.38s.")
+
+    class Flaky(FakeLive):
+        def ask(self, system, complaint, schema, context=""):
+            self.calls += 1
+            if self.calls < 3:
+                raise minute
+            return schema(rbi_category="DIGITAL_BANKING")
+
+    live, waits = Flaky(), []
+    llm = CachedLLM("fake/model", live=live, mode="fill", path=tmp_path / "c.jsonl")
+    llm.sleep = waits.append
+    assert llm.ask("sys", TEXT, SecondOpinion).rbi_category == "DIGITAL_BANKING"
+    assert live.calls == 3 and llm.stats.minute_waits == 2 and waits == pytest.approx([9.38, 9.38])
