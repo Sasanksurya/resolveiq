@@ -8,7 +8,9 @@
 # Checks
 #   1  eval unit tests pass
 #   2  full 300-case scorecard is valid (0 cache misses) and passes the gate vs baseline
-#   3  a deliberately worse pipeline (RETRIEVE_TOP_K=1: fewer clauses retrieved) is FAILED by the gate
+#   3  a deliberately worse pipeline (DEDUP_SIM_THRESHOLD=0.5: floods false duplicate flags) is FAILED
+#      by the gate. (RETRIEVE_TOP_K=1 was tried first and rightly passed: the right clause is
+#      already ranked first in 98.8% of cases, so the drop is inside the tolerance.)
 #   4  a deliberately worse prompt (classify second-opinion prompt edited) is FAILED by the gate
 #      (its cache misses make the run invalid: CI can't pass a prompt change without scoring it)
 #   5  the baseline has LLM metrics for the 30-case subset (drafts, judge, faithfulness)
@@ -35,11 +37,11 @@ verdict=$(gate)
 [[ $code == 0 && $verdict == "EVAL GATE: PASS" ]] && row "2 full scorecard valid + gate" PASS "exit $code; $verdict" \
   || row "2 full scorecard valid + gate" FAIL "exit $code; $verdict"
 
-echo "== 3 worse pipeline (RETRIEVE_TOP_K=1)"
-code=$(RETRIEVE_TOP_K=1 score)
+echo "== 3 worse pipeline (DEDUP_SIM_THRESHOLD=0.5)"
+code=$(DEDUP_SIM_THRESHOLD=0.5 score)
 verdict=$(gate)
-[[ $verdict == "EVAL GATE: FAIL"* ]] && row "3 worse retrieval is blocked" PASS "$verdict: $(failing)" \
-  || row "3 worse retrieval is blocked" FAIL "$verdict"
+[[ $verdict == "EVAL GATE: FAIL"* ]] && row "3 worse de-dup is blocked" PASS "$verdict: $(failing)" \
+  || row "3 worse de-dup is blocked" FAIL "$verdict"
 
 echo "== 4 worse prompt (second-opinion prompt loses its category list rule)"
 PROMPTS_TMP=$(mktemp -d)

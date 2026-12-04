@@ -391,8 +391,8 @@ Build in 10 stages, with no calendar weeks. The moment a stage passes its gate c
 
 **Stage 5 — Evaluation and CI gate**
 
-- [ ] 300-complaint golden set and scorecard script; RAGAS and an LLM-as-judge rubric
-- [ ] pytest unit and API tests; GitHub Actions gate that fails when a score drops
+- [x] 300-complaint golden set and scorecard script; RAGAS-style faithfulness and an LLM-as-judge rubric (judge calibration vs a human still open)
+- [x] pytest unit and API tests; GitHub Actions gate that fails when a score drops (baseline + floors; local gate PASS 7/7, 4 Dec)
 
 *Gate:* a pull request with a worse prompt is blocked by CI.
 
@@ -426,7 +426,7 @@ Build in 10 stages, with no calendar weeks. The moment a stage passes its gate c
 - [x] Prompt versions (versioned files + lock; Langfuse optional), model and prompt cards, governance docs checked against the code
 - [x] Quality runs in MLflow with a regression alert; prompt changes trigger the CI eval
 - [x] MLflow registry promotion gate (macro-F1 must improve, no category may drop > 3 points)
-- [ ] RAGAS and LLM-as-judge runners (need live LLM calls)
+- [x] RAGAS-style faithfulness and LLM-as-judge runners (`scorecard --llm`, cached)
 - [x] Prefect pipeline for the RBI re-index with recall@5 (and MRR) tracked in MLflow
 - [ ] Prefect pipeline for the CFPB ingest
 - [x] Responsible-AI checks across languages (Hinglish + Telugu-English through classify and fact extraction)

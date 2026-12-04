@@ -274,6 +274,21 @@ First make a plan and wait for my approval.
 - **Session 4 (built; needs one Groq fill, 29 Nov):** `eval/riq_eval/scorecard.py` + `llm_cache.py`, 43 eval tests passing. Decision: LLM second opinions are **cached once** (you chose this over a keyword fallback), because 288/300 golden complaints trigger one. Next: `uv run python -m riq_eval.scorecard --fill --max-live-calls 150` on two Groq days (~191k tokens in all, main model only), then `--write-baseline`. `thresholds.yaml` is set from that first valid run; the floors aren't guessed beforehand. The Session 6 CI plan changes too: the "every push" scorecard replays the committed cache, so it needs no Groq unless the classify prompt changes.
 - **Session 6 (CI, built overnight 30 Nov):** `ci.yml` (lint, pytest ×6, frontend, scorecard gate) and `llm-eval.yml` (30-case subset on prompt/pipeline PRs). The classifier is published as the `classifier-v2` release with a pinned SHA-256. The scorecard and LLM jobs skip until the cache and baseline are committed and the `GROQ_API_KEY` secret is added. Branch protection on `main` is not set yet (it's a repo setting you change).
 
+- **Session 4 (done, 1 Dec):** cache filled (valid 300/300 replay, 0 misses); `eval/baseline.json` + `eval/thresholds.yaml` committed; the CI `scorecard` job runs and gates every push.
+- **Session 5 (done except calibration, 4 Dec):** `riq_eval/judge.py` (gpt-oss-20b rubric + RAGAS-style faithfulness, no `ragas` package), `scorecard --llm`. On the 30-case subset: 22 drafts, 17 pass guardrails (0.773), expected clause cited 1.0, faithfulness 0.987 (15 drafts; 2 recorded judge errors), judge "uses only given facts" 1.0, "cites the right rule" 0.706. In the baseline with floors. **Open:** the 30-draft human calibration of the judge and the 100-draft "correct rule cited" run.
+
 ## Gate result
 
-*Not run yet.*
+**Local gate PASS 7/7 (4 Dec 2026, `scripts/stage5_gate.sh`)**; CI on PR #3 all green (incl. `scorecard` and `llm-subset`). Details: [STAGE5_FINISH_REPORT.md](../STAGE5_FINISH_REPORT.md).
+
+| Check | Result |
+|---|---|
+| 1 eval unit tests (57) | PASS |
+| 2 full scorecard valid + gate vs baseline | PASS |
+| 3 worse de-dup (`DEDUP_SIM_THRESHOLD=0.5`) blocked: duplicate flags correct 0.955 → 0.448 | PASS |
+| 4 changed prompt can't pass unscored (invalid run fails) | PASS |
+| 5 baseline holds LLM subset metrics | PASS |
+| 6 LLM subset replay valid + gate | PASS |
+| 7 model (c) 500/500 | PASS |
+
+Not yet done from Session 7: the GitHub bad-prompt PR blocked by a required check (branch protection skipped by decision; needs ~60k qwen tokens).

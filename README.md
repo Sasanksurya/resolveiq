@@ -183,7 +183,7 @@ All gates run locally on a laptop (kind for Kubernetes); nothing is deployed pub
 | 2 | Mock bank, RBI category map | Done | [PROJECT_PLAN](docs/PROJECT_PLAN.md) |
 | 3 | Classifier | Done for (a) and (b); (c) finished under Stage 5 | [PROJECT_PLAN](docs/PROJECT_PLAN.md) |
 | 4 | Agent, Verify, analyst console (MVP) | Done, PASS | [stage-4.md](docs/stages/stage-4.md) ("Gate result") |
-| 5 | Evaluation and CI gate | **In progress**: model (c) 500/500 done; scorecard cache fill running; RAGAS and judge pending | [stage-5.md](docs/stages/stage-5.md) |
+| 5 | Evaluation and CI gate | **Gate PASS 7/7 (local)**, CI scorecard + LLM-subset gates on; judge calibration open | [stage-5.md](docs/stages/stage-5.md), [finish report](docs/STAGE5_FINISH_REPORT.md) |
 | 6 | Reliability (queue, retries, fallbacks, dead letters) | Done, PASS | [stage-6-gate.md](docs/stages/stage-6-gate.md) |
 | 7 | Kubernetes (kind + Helm, HPA, self-healing) | Done, PASS 7/7 | [stage-7-gate.md](docs/stages/stage-7-gate.md) |
 | 8 | LLMOps (prompt versions, quality tracking, promotion gate) | Done, PASS 11/11 | [stage-8-gate.md](docs/stages/stage-8-gate.md) |
