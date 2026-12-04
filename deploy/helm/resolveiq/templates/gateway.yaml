@@ -23,6 +23,8 @@ spec:
 {{ include "riq.secret" (list "JWT_SECRET" .) | indent 12 }}
 {{ include "riq.secret" (list "ANALYST_USERNAME" .) | indent 12 }}
 {{ include "riq.secret" (list "ANALYST_PASSWORD_HASH" .) | indent 12 }}
+{{ include "riq.secret" (list "MANAGER_USERNAME" .) | indent 12 }}
+{{ include "riq.secret" (list "MANAGER_PASSWORD_HASH" .) | indent 12 }}
           # Ready = the database answers (/health runs SELECT 1). Alive = the process listens.
           readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10, timeoutSeconds: 5}
           livenessProbe: {timeoutSeconds: 5, tcpSocket: {port: http}, initialDelaySeconds: 20, periodSeconds: 20, failureThreshold: 3}

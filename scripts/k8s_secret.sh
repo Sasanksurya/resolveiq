@@ -3,6 +3,7 @@
 # Nothing is written to disk. The cluster's own database passwords and the webhook signing
 # key are generated here (the cluster never gets your real DB password).
 #   ANALYST_PASSWORD_HASH=... overrides the .env login (the gate uses a throwaway one).
+#   MANAGER_USERNAME / MANAGER_PASSWORD_HASH likewise: the checker. Empty = no manager account.
 #   KEEP_DB_PASSWORDS=1 keeps the generated values of an existing Secret (e.g. on upgrade).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,6 +25,8 @@ kubectl -n "$NS" create secret generic resolveiq-secrets --dry-run=client -o yam
   --from-literal=JWT_SECRET="$(get JWT_SECRET)" \
   --from-literal=ANALYST_USERNAME="$(get ANALYST_USERNAME)" \
   --from-literal=ANALYST_PASSWORD_HASH="${ANALYST_PASSWORD_HASH:-$(get ANALYST_PASSWORD_HASH)}" \
+  --from-literal=MANAGER_USERNAME="${MANAGER_USERNAME:-$(get MANAGER_USERNAME)}" \
+  --from-literal=MANAGER_PASSWORD_HASH="${MANAGER_PASSWORD_HASH:-$(get MANAGER_PASSWORD_HASH)}" \
   --from-literal=TEST_CUSTOMER_EMAIL="$(get TEST_CUSTOMER_EMAIL)" \
   --from-literal=TEST_CUSTOMER_PHONE="$(get TEST_CUSTOMER_PHONE)" \
   --from-literal=DEDUP_HASH_KEY="$dedup" \

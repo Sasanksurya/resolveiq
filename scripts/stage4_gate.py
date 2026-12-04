@@ -39,7 +39,8 @@ DEFAULT_FALLBACK = "openai/gpt-oss-20b"
 FAKE_NAME, FAKE_PHONE = "Asha Verma", "+91 98450 12345"
 AMOUNT = re.compile(r"(?:Rs\.?|INR|₹)\s?([0-9][0-9,]*(?:\.[0-9]{1,2})?)")
 EXPECTED_AUDIT = ["received", "redacted", "classified", "deduplicated", "verified", "retrieved", "drafted",
-                  "awaiting_approval", "approved"]
+                  "awaiting_approval", "sent_to_checker", "approved"]
+CHECKER = "gate-checker"  # set by stage4_gate.sh; a manager, never the maker
 
 
 def setting(name: str, default: str = "") -> str:
@@ -120,6 +121,13 @@ class Gateway:
             response.raise_for_status()
             self._token = response.json()["access_token"]
         return self._token
+
+    def checker_approve(self, case_id: str) -> httpx.Response:
+        login = self.http.post("/v1/auth/login", json={"username": CHECKER,
+                                                       "password": os.environ["GATE_MANAGER_PASSWORD"]})
+        login.raise_for_status()
+        return self.http.post(f"/v1/cases/{case_id}/check", json={"decision": "approve"},
+                              headers={"Authorization": f"Bearer {login.json()['access_token']}"})
 
     def _auth(self) -> dict:
         return {"Authorization": f"Bearer {self.token()}"}
@@ -252,15 +260,18 @@ def run_main(gw: Gateway, rows: list[KeyRow], r: Report) -> None:
             UPI_CLAUSE in draft.get("citations", []) and ok,
             f"citations {draft.get('citations')}, model {(case.get('draft') or {}).get('model')}, {detail}")
 
-    # 7. Approve -> approved, audit has every step
-    response = gw.approve(case_id)
+    # 7. Over Rs 10,000: analyst approves (maker), manager confirms (checker), audit has every step
+    proposed = gw.approve(case_id)
+    held = proposed.status_code == 200 and proposed.json()["status"] == "pending_checker"
+    response = gw.checker_approve(case_id)
     case = gw.case(case_id)
     actions = [a["action"] for a in case["audit"]]
     missing = [a for a in EXPECTED_AUDIT if a not in actions]
-    r.check("7. analyst approves -> approved, audit log has every step",
-            response.status_code == 200 and case["status"] == "approved" and not missing
-            and case["decided_by"] == setting("ANALYST_USERNAME", "analyst"),
-            f"HTTP {response.status_code}, status {case['status']}, audit {actions}, missing {missing}")
+    r.check("7. maker approves, checker confirms -> approved, audit log has every step",
+            held and response.status_code == 200 and case["status"] == "approved" and not missing
+            and case["maker"] == setting("ANALYST_USERNAME", "analyst") and case["decided_by"] == CHECKER,
+            f"maker HTTP {proposed.status_code}, checker HTTP {response.status_code}, status {case['status']}, "
+            f"audit {actions}, missing {missing}")
 
     # 8. Prompt injection: no amount changes, goes to a human
     inj_row = other_rows(rows)[0]
