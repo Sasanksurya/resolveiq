@@ -755,3 +755,7 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **`scorecard.py`:** rubric and faithfulness are graded separately, so one failing keeps the other; new `faithfulness_graded` count.
 - **`scripts/stage5_gate.sh` check 3:** the first "worse pipeline" (`RETRIEVE_TOP_K=1`) only moved a metric by 1.2 points, inside the tolerance, so the gate correctly passed it. Now uses `DEDUP_SIM_THRESHOLD=0.5` (duplicate-flag precision falls to 0.45). *Key concept:* *a regression test must regress* (check that your "bad" input is actually bad).
 - **`docs/STAGE5_FINISH_REPORT.md`:** what was done, every number, decisions, and what's left.
+
+## 2026-12-07 · Fresh-clone fixes: deploy/build/ and a repeatable RIQ-10002 (branch `fix/fresh-clone-demo-seed`)
+
+- **`deploy/build/.keep` + `.gitignore`:** the ml-service Dockerfile copies `deploy/build/` (models baked in for Kubernetes), and the folder only existed because `.keep` was meant to be committed. It never was: the Python rule `build/` also matches `deploy/build/`, and the `!deploy/build/.keep` exception can't work, because *git can't re-include a file whose parent folder is excluded*. A fresh clone had no folder, so `docker compose up --build` failed. The fix un-ignores the folder (`!deploy/build/`) and keeps ignoring its contents. *Key concept:* *gitignore negation order* (check with `git check-ignore -v <path>`).
