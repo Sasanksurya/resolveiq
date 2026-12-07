@@ -112,6 +112,12 @@ docker compose up -d --build
 cd services/pipeline-worker && ML_SERVICE_URL=http://127.0.0.1:8002 uv run python -m riq_pipeline.index_rbi
 ```
 
+**Recreate demo case RIQ-10002** (the approved case the gates and the restore drill fingerprint) on a fresh database, with `VERIFY_AS_OF_DATE=2026-11-28` and `GROQ_API_KEY` set. It files the golden case G021 (customer 33, Rs 16,949.82 + Rs 700.00) through the real pipeline, checks the amounts against the answer key and approves it. If RIQ-10002 already exists it is only checked, never changed (`--check` only checks):
+
+```bash
+cd services/gateway-api && uv run python -m app.seed_demo
+```
+
 **File the test customer's UPI complaint** (customer 201 in the seeded mock bank). Sending it again with the same `Idempotency-Key` returns the same case:
 
 ```bash
