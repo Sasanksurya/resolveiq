@@ -53,7 +53,8 @@ wait_healthy() {
 }
 
 restart_gateway() {  # GROQ_MODEL / GROQ_FALLBACK_MODEL come from the caller's environment
-  compose up -d --no-deps --force-recreate gateway-api >/dev/null
+  # The pipeline-worker is what calls Groq (cases are queued), so it must be recreated too.
+  compose up -d --no-deps --force-recreate gateway-api pipeline-worker >/dev/null
   wait_healthy resolveiq-gateway-api
 }
 
