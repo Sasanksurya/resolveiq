@@ -12,6 +12,8 @@ scripts/restore_drill.sh       # restores the latest dump into a throwaway DB an
 
 Run it monthly and after any schema change. If the drill fails, the backups are not good: fix that before anything else.
 
+**No backup at all** (e.g. a new machine): migrate, seed the mock bank, then `cd services/gateway-api && uv run python -m app.seed_demo` recreates RIQ-10002. Other cases can't be recovered this way; its fingerprint is new, so earlier gate reports keep the old one.
+
 ## 1. Stop writers (so nothing writes into a half-restored DB)
 
 ```bash
