@@ -9,7 +9,7 @@ Throwaway analyst and checker passwords are generated for the cluster; your .env
 
 Checks:
   1 helm install works from scratch      5 HPA scales the worker under load
-  2 all pods healthy                     6 helm uninstall cleans up
+  2 all pods healthy                     6 helm uninstall cleans up (backup PVC kept)
   3 one complaint end to end via ingress 7 RIQ-10002 unchanged (real DB, read only)
   4 kill a pod -> it self-heals and the case resumes
 """
@@ -30,6 +30,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 MAIN = Path(os.environ.get("MAIN_CHECKOUT", Path.home() / "projects" / "resolveiq"))
 NS, REL, CTX = "resolveiq", "riq", "kind-resolveiq"
+BACKUP_PVC = "postgres-backups"
 BASE = "http://127.0.0.1:8081"   # the ingress; Python/glibc doesn't resolve *.localhost,
 HOST = "riq.localhost"            # so the ingress host goes in the Host header
 RESULT_MD = REPO / "docs" / "stages" / "stage-7-gate.md"
@@ -298,17 +299,25 @@ def check_hpa() -> None:
 
 
 def check_uninstall() -> None:
+    """Everything goes except the backup claim, which the chart keeps on purpose
+    (helm.sh/resource-policy: keep, Stage 9) so backups outlive an uninstall."""
+    kept = f"persistentvolumeclaim/{BACKUP_PVC}"
+
+    def leftovers() -> list[str]:
+        return kc("get all,pvc,ingress,configmap,hpa,job -l app.kubernetes.io/part-of=resolveiq -o name").split()
+
+    def stray_pvs() -> list[str]:  # a PV may stay only if it backs the kept claim
+        items = json.loads(sh(f"kubectl --context {CTX} get pv -o json"))["items"]
+        return [p["metadata"]["name"] for p in items if p["spec"].get("claimRef", {}).get("name") != BACKUP_PVC]
     try:
         sh(f"helm --kube-context {CTX} uninstall {REL} -n {NS} --wait --timeout 5m", timeout=330)
-        left = wait(lambda: not kc("get all,pvc,ingress,configmap,hpa,job -l app.kubernetes.io/part-of=resolveiq "
-                                   "-o name", check=False)
-                    and not sh(f"kubectl --context {CTX} get pv -o name", check=False) and "clean", 120)
-        pods = kc("get pods -o name", check=False)
-        pvs = sh(f"kubectl --context {CTX} get pv -o name", check=False)
-        ok = bool(left) and not pods and not pvs
+        ok = bool(wait(lambda: leftovers() == [kept] and not stray_pvs()
+                       and not kc("get pods -o name") and "clean", 120))
+        detail = (f"no pods, services, jobs, HPA or ingress left; only the backup claim {BACKUP_PVC} kept "
+                  "(by design); namespace + Secret then deleted" if ok else
+                  f"left: {leftovers()} stray pvs={stray_pvs()} pods={kc('get pods -o name')!r}")
         sh(f"kubectl --context {CTX} delete namespace {NS} --wait --timeout=120s", check=False, timeout=150)
-        record("helm uninstall cleans up", ok, "no pods, services, PVCs, PVs, jobs, HPA or ingress left; "
-               "namespace + Secret then deleted" if ok else f"left: pods={pods!r} pvs={pvs!r}")
+        record("helm uninstall cleans up", ok, detail)
     except Exception as exc:  # noqa: BLE001
         record("helm uninstall cleans up", False, str(exc)[:300])
 
