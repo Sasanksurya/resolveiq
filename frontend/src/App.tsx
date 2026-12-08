@@ -11,6 +11,7 @@ import { Mis } from "./pages/Mis";
 import { Quality } from "./pages/Quality";
 import { CaseDetail } from "./pages/CaseDetail";
 import { Cases } from "./pages/Cases";
+import { ComplaintHelper } from "./pages/ComplaintHelper";
 import { FileComplaint } from "./pages/FileComplaint";
 import { Login } from "./pages/Login";
 import { MyComplaints } from "./pages/MyComplaints";
@@ -31,6 +32,7 @@ export function AppRoutes() {
       <Route element={<CustomerShell />}>
         <Route path="/file" element={<FileComplaint />} />
         <Route path="/my" element={<MyComplaints />} />
+        <Route path="/helper" element={<ComplaintHelper />} />
       </Route>
       <Route element={<Shell />}>
         {CONSOLE.map(([path, page]) => <Route key={path} path={path} element={<RequireAuth>{page}</RequireAuth>} />)}

@@ -780,3 +780,13 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 ## 2026-12-08 · Stage 7 fix: the backup claim never bound
 
 - **Helm `templates/bootstrap-job.yaml`:** now mounts the `postgres-backups` claim read only. kind's storage class is *WaitForFirstConsumer* (a volume is created only when a pod that uses it is scheduled), and the only user was the 02:00 CronJob, so the claim stayed `Pending` and `helm install --wait` timed out although every pod was healthy. *Key concept:* `--wait` waits for volume claims too, not just pods.
+
+---
+
+## 2026-12-08 · UI build, part 2: customer complaint helper (branch `feat/ui-complaint-helper`)
+
+- **`frontend/src/lib/complaint.ts`:** the helper's rules: which evidence each complaint type needs, how each field is checked, and the plain text sent to the existing intake endpoint. The first line uses words the pipeline's keyword hints recognise. *Key concepts:* *untrusted input* (length limits, control characters removed); amounts stay text, so the browser does no money maths.
+- **`frontend/src/pages/ComplaintHelper.tsx`:** the `/helper` page: what happened, details, description, preview, then the case ID. No login, no new endpoint, nothing typed is stored or logged. *Key concept:* *idempotency key* (a retry of the same complaint reuses it, an edited one gets a new key).
+- **`frontend/src/test/helper.test.tsx`:** rules and page tests: validation, typed HTML stays text, no console output, retry keys.
+- **`frontend/src/test/helper.e2e.test.tsx`:** the same page against the running stack; skipped unless `E2E_BASE_URL` is set. It files one test case per run.
+- **`docs/screenshots/ui-part2/`:** one screenshot per step, with simulated data.
