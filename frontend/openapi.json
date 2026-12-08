@@ -1648,7 +1648,9 @@
                 "TAT_2019",
                 "LIABILITY_2017",
                 "IOS_2021",
-                "IOS_2026"
+                "IOS_2026",
+                "RBC_2025",
+                "CARDS_2025"
               ],
               "type": "string"
             },
@@ -1732,7 +1734,9 @@
               "TAT_2019",
               "LIABILITY_2017",
               "IOS_2021",
-              "IOS_2026"
+              "IOS_2026",
+              "RBC_2025",
+              "CARDS_2025"
             ],
             "title": "Rule",
             "type": "string"
@@ -1885,6 +1889,17 @@
       "VerifiedFacts": {
         "description": "Result of Verify. Every amount and date here is computed by code, not an LLM.\n\nverified=False means the bank data does not support a bank mistake (or Verify\ncould not tell); `reasons` says why and the case goes to a human.",
         "properties": {
+          "account_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Type"
+          },
           "as_of_date": {
             "format": "date",
             "title": "As Of Date",
@@ -1922,6 +1937,29 @@
             },
             "title": "Facts",
             "type": "array"
+          },
+          "loan_sanctioned_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loan Sanctioned On"
+          },
+          "loan_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loan Type"
           },
           "mistake_type": {
             "anyOf": [

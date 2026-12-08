@@ -811,3 +811,13 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **What:** Complaints received before 1 July 2026 (India time) get the 2021 scheme's clauses; later ones get the 2026 scheme's.
 - **Why:** Both stay in the corpus, and the draft must never mix them.
 - **Key concepts:** *effective date*; *time zones* (18:30 UTC on 30 June is already 1 July in India).
+
+---
+
+## 2026-12-08 · RBI clauses for fee and duplicate-card cases (branch `feat/rbi-ios-2026`)
+
+- **`services/pipeline-worker/riq_pipeline/clause_selection.py`:** names the RBI paragraph for a loan fee, a minimum-balance charge or a card charged twice, from facts the bank gives: loan sanction date and account type. *Why:* these replies could only cite the escalation clause (or a charge-slip rule), because search had nothing better to find. *Key concepts:* *applicability* (a rule can be about the right topic and still not apply, like a rule that starts on 1 October 2024); *safe fallback* (unknown date or type gets the wider rule).
+- **`services/pipeline-worker/sql/migrations/002_rbi_chunks_allow_rbc_cards_2025.sql`:** lets `riq.rbi_chunks` hold the two new documents' clauses. *Key concept:* *check constraint* (the database refuses values it doesn't know).
+- **`services/pipeline-worker/tests/test_clause_selection.py`:** both sides of 1 October 2024, savings and current accounts, the card case, and that no selected clause carries a date a draft could copy into a reply. *Key concept:* *boundary test* (the day before and the first day).
+- **Verbatim quotes:** every new clause in `config/rbi_clauses.yaml` was compared with the PDF word for word. `…` marks text left out.
+

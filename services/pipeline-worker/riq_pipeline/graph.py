@@ -135,7 +135,7 @@ def build_graph(deps: PipelineDeps, checkpointer=None):
         claimed = facts.mistake_type or cls.claimed_issue
         with deps.chunk_store() as store:
             found = retrieve(state["text"], cls.rbi_category, MistakeType(claimed) if claimed else None,
-                             store, deps.ml, datetime.fromisoformat(state["created_at"]))
+                             store, deps.ml, datetime.fromisoformat(state["created_at"]), facts=facts)
         deps.record(state["case_id"], "retrieved", {"retrieval": found.model_dump(mode="json")})
         return {"retrieval": found.model_dump(mode="json")}
 

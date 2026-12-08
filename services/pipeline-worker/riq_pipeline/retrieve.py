@@ -4,6 +4,8 @@
    RBI category, the claimed mistake's rule, and one Ombudsman scheme).
    The scheme depends on the date the complaint was received: RB-IOS 2021 before
    1 July 2026, RB-IOS 2026 from that day.
+   Fee and card cases are narrower still: clause_selection.py names the clause ids
+   (by loan sanction date and account type), so search only orders them.
 2. Vector search (pgvector cosine over ml-service /embed vectors) and BM25 over
    the same clauses each produce a ranking.
 3. Reciprocal-rank fusion merges them: score = sum(1 / (k + rank)).
@@ -35,12 +37,12 @@ from psycopg.rows import tuple_row
 from pydantic import BaseModel, Field
 from rank_bm25 import BM25Okapi
 
-from riq_pipeline import money
+from riq_pipeline import clause_selection, money
 from riq_pipeline.classify import CATEGORY_MAP
 from riq_pipeline.config import load_env
 from riq_pipeline.ml_client import MLClient, MLServiceError
 from riq_pipeline.rbi_clauses import Clause, Rule
-from riq_pipeline.schemas import MistakeType
+from riq_pipeline.schemas import MistakeType, VerifiedFacts
 
 RRF_K = 60
 DEFAULT_TOP_K = 3
@@ -58,6 +60,12 @@ ISSUE_QUERY: dict[MistakeType, str] = {
 ISSUE_RULES: dict[MistakeType, Rule] = {
     MistakeType.UPI_FAILED_NO_CREDIT: "TAT_2019",
     MistakeType.ATM_NOT_DISPENSED: "TAT_2019",
+}
+# Mistake types whose clauses come only from these documents (see clause_selection.py)
+CASE_RULES: dict[MistakeType, tuple[Rule, ...]] = {
+    MistakeType.CARD_DUPLICATE: ("RBC_2025", "CARDS_2025"),
+    MistakeType.LOAN_UNDISCLOSED_FEE: ("RBC_2025",),
+    MistakeType.WRONG_MIN_BALANCE_CHARGE: ("RBC_2025",),
 }
 
 
@@ -116,6 +124,8 @@ def ombudsman_rule(received_at: datetime) -> Rule:
 
 def allowed_rules(category: str | None, claimed: MistakeType | None, received_at: datetime) -> list[Rule]:
     scheme = ombudsman_rule(received_at)
+    if claimed in CASE_RULES:
+        return [*CASE_RULES[claimed], scheme]
     if not category or category not in _category_rules():
         return [*BANK_RULES, scheme]
     rules = set(_category_rules()[category])
@@ -186,7 +196,8 @@ def build_query(text: str, claimed: MistakeType | None) -> str:
 
 
 def retrieve(text: str, category: str | None, claimed: MistakeType | None, store: ChunkStore,
-             ml: MLClient, received_at: datetime, top_k: int | None = None) -> Retrieval:
+             ml: MLClient, received_at: datetime, top_k: int | None = None,
+             facts: VerifiedFacts | None = None) -> Retrieval:
     load_env()
     top_k = top_k or int(os.environ.get("RETRIEVE_TOP_K") or DEFAULT_TOP_K)
     query = build_query(text, claimed)
@@ -194,14 +205,22 @@ def retrieve(text: str, category: str | None, claimed: MistakeType | None, store
     escalation_id = ESCALATION_IDS[ombudsman_rule(received_at)]
     clauses = {c.id: c for c in store.clauses(rules)}
     notes: list[str] = []
+    limit = CANDIDATES
+    selected = _selected_ids(claimed, facts)
+    if selected is not None:
+        notes += [f"{cid} is not in the index: run index_rbi" for cid in selected if cid not in clauses]
+        limit = max(len(clauses), 1)  # rank everything, so no selected clause is cut off
+        clauses = {cid: c for cid, c in clauses.items() if cid in (*selected, escalation_id)}
 
     vector_ids: list[str] = []
     try:
-        vector_ids = store.nearest(ml.embed([query])[0], rules, CANDIDATES)
+        vector_ids = store.nearest(ml.embed([query])[0], rules, limit)
     except MLServiceError as exc:
         notes.append(f"vector search skipped: {exc}")
     bm25_ids = bm25_ranking(query, list(clauses.values()), CANDIDATES)
     fused = [(cid, s) for cid, s in rrf([vector_ids, bm25_ids]) if cid in clauses]
+    found = {cid for cid, _ in fused}
+    fused += [(cid, 0.0) for cid in selected or () if cid in clauses and cid not in found]
 
     scored, reranked = fused, False
     if fused:
@@ -223,6 +242,13 @@ def retrieve(text: str, category: str | None, claimed: MistakeType | None, store
     return Retrieval(clauses=[to_out(cid, sc) for cid, sc in ranked[:top_k]], allowed_rules=rules,
                      used_vectors=bool(vector_ids), reranked=reranked, query=query,
                      escalation=escalation, notes=notes)
+
+
+def _selected_ids(claimed: MistakeType | None, facts: VerifiedFacts | None) -> tuple[str, ...] | None:
+    return clause_selection.clause_ids(
+        claimed, loan_type=facts.loan_type if facts else None,
+        loan_sanctioned_on=facts.loan_sanctioned_on if facts else None,
+        account_type=facts.account_type if facts else None)
 
 
 def _rank(ranking: list[str], cid: str) -> int | None:

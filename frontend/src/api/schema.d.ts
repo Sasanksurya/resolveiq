@@ -848,7 +848,7 @@ export interface components {
         /** Retrieval */
         Retrieval: {
             /** Allowed Rules */
-            allowed_rules: ("TAT_2019" | "LIABILITY_2017" | "IOS_2021" | "IOS_2026")[];
+            allowed_rules: ("TAT_2019" | "LIABILITY_2017" | "IOS_2021" | "IOS_2026" | "RBC_2025" | "CARDS_2025")[];
             /** Clauses */
             clauses: components["schemas"]["RetrievedClause"][];
             escalation?: components["schemas"]["RetrievedClause"] | null;
@@ -875,7 +875,7 @@ export interface components {
              * Rule
              * @enum {string}
              */
-            rule: "TAT_2019" | "LIABILITY_2017" | "IOS_2021" | "IOS_2026";
+            rule: "TAT_2019" | "LIABILITY_2017" | "IOS_2021" | "IOS_2026" | "RBC_2025" | "CARDS_2025";
             /** Score */
             score: number;
             /** Text */
@@ -935,6 +935,8 @@ export interface components {
          *     could not tell); `reasons` says why and the case goes to a human.
          */
         VerifiedFacts: {
+            /** Account Type */
+            account_type?: string | null;
             /**
              * As Of Date
              * Format: date
@@ -956,6 +958,10 @@ export interface components {
             delay_days: number;
             /** Facts */
             facts?: components["schemas"]["Fact"][];
+            /** Loan Sanctioned On */
+            loan_sanctioned_on?: string | null;
+            /** Loan Type */
+            loan_type?: string | null;
             mistake_type?: components["schemas"]["MistakeType"] | null;
             /**
              * Needs Analyst Check

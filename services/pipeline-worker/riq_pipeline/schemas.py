@@ -34,6 +34,8 @@ class Loan(_BankModel):
     loan_number: str
     account_id: int
     status: Literal["active", "closed"]
+    loan_type: str | None = None      # home / personal / vehicle at the mock bank
+    start_date: date | None = None    # stands in for the sanction date
 
 
 class Customer(_BankModel):
@@ -99,6 +101,10 @@ class VerifiedFacts(BaseModel):
     related_txn_ref: str | None = None
     txn_date: date | None = None
     as_of_date: date
+    # Read from the bank so clause_selection can pick the right RBI paragraph
+    account_type: str | None = None            # minimum-balance cases
+    loan_type: str | None = None               # loan-fee cases
+    loan_sanctioned_on: date | None = None     # loan-fee cases
     tat_days: int | None = None
     deadline: date | None = None
     delay_days: int = 0

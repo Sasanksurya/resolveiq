@@ -7,7 +7,7 @@
 #                    in the PDF, which we could not download). Drafts must not
 #                    put paraphrased text in quote marks.
 #
-# rule:  TAT_2019 · LIABILITY_2017 · IOS_2021 · IOS_2026
+# rule:  TAT_2019 · LIABILITY_2017 · IOS_2021 · IOS_2026 · RBC_2025 · CARDS_2025
 #
 # Two Ombudsman schemes are kept. retrieve.py picks one by the date the complaint
 # was received: before 1 July 2026 -> IOS_2021, from that day -> IOS_2026
@@ -16,6 +16,11 @@
 #
 # IOS2026-* text was checked against the PDF in data/raw/rbi/
 # (rbi_integrated_ombudsman_scheme_2026.pdf, SHA-256 in data/rbi/sources.md).
+# RBC2025-* and CARDS2025-* text was checked word for word against the PDFs in
+# data/raw/rbi/ ("Updated as on October 1, 2026"; footnote markers left out).
+# For fee and card cases clause_selection.py picks these by id (loan sanction
+# date, account type). Keep dates out of their `para` and `text`: a draft that
+# copied one would fail the guardrails.
 # Money and dates are never taken from here at run time: money.py computes them.
 
 version: 1
@@ -38,6 +43,14 @@ documents:
     title: Reserve Bank – Integrated Ombudsman Scheme, 2026
     reference: Reserve Bank – Integrated Ombudsman Scheme, 2026, in force from 1 July 2026
     url: https://www.rbi.org.in/commonman/english/scripts/FAQs.aspx?Id=3407
+  RBC_2025:
+    title: Reserve Bank of India (Commercial Banks - Responsible Business Conduct) Directions, 2025
+    reference: RBI/DOR/2025-26/170, DOR.MCS.REC.No.89/01-01-032/2025-26, 28 Nov 2025, updated 1 Oct 2026
+    url: https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=13140
+  CARDS_2025:
+    title: "Reserve Bank of India (Commercial Banks – Credit Cards and Debit Cards: Issuance and Conduct) Directions, 2025"
+    reference: RBI/DOR/2025-26/155, DOR.AUT.REC.No.74/24-01-041/2025-26, 28 Nov 2025, updated 1 Oct 2026
+    url: https://www.rbi.org.in/scripts/BS_ViewMasDirections.aspx?id=13155
 
 clauses:
   # ---------- TAT 2019: failed transactions ----------
@@ -224,3 +237,117 @@ clauses:
       under the said Scheme, and the execution of Awards issued thereunder shall continue to be
       governed by the provisions of the Reserve Bank – Integrated Ombudsman Scheme, 2021 and the
       instructions of the Reserve Bank issued thereunder.
+
+  # ---------- Responsible Business Conduct 2025: erroneous debits and service charges ----------
+  - id: RBC2025-63-2
+    rule: RBC_2025
+    para: Paragraph 63(2), compensating the customer for erroneous debits
+    verbatim: true
+    text: >-
+      In case of such erroneous debits on account of fraudulent or other transactions, … a bank
+      is advised that: … (2) in cases where the bank is at fault, it shall compensate customers
+      without demur, …
+
+  - id: RBC2025-81-3
+    rule: RBC_2025
+    para: Paragraph 81(3), reasonableness of service charges
+    verbatim: true
+    text: >-
+      For the basic services rendered to individuals, a bank shall levy charges only if the
+      charges are just and supported by reason.
+
+  - id: RBC2025-81-7
+    rule: RBC_2025
+    para: Paragraph 81(7), only notified service charges
+    verbatim: true
+    text: >-
+      A bank shall collect for services given to individuals only such charges which have been
+      notified to the customer.
+
+  # ---------- Responsible Business Conduct 2025: minimum balance ----------
+  - id: RBC2025-159
+    rule: RBC_2025
+    para: Paragraph 159, telling customers about the minimum balance
+    verbatim: true
+    text: >-
+      A bank shall at the time of opening the accounts, inform its customers in a transparent
+      manner, the requirement of maintaining minimum balance and details of charges, if any, due
+      to non-maintenance of the same. …
+
+  - id: RBC2025-160-1
+    rule: RBC_2025
+    para: Paragraph 160(1), notice before a minimum balance penalty (savings accounts)
+    verbatim: true
+    text: >-
+      While levying charges for non-maintenance of minimum balance in savings bank accounts, …
+      (1) In the event of a default in maintenance of minimum balance / average minimum balance
+      as agreed to between the bank and customer, the bank shall notify the customer clearly by
+      SMS / email / letter, etc., that in the event of the minimum balance not being restored in
+      the account within a month from the date of notice, penal charges shall be applicable.
+
+  - id: RBC2025-160-2
+    rule: RBC_2025
+    para: Paragraph 160(2), time to restore the minimum balance (savings accounts)
+    verbatim: true
+    text: >-
+      In case the minimum balance is not restored within a reasonable period, which shall not be
+      less than one month from the date of notice of shortfall, penal charges may be recovered
+      under intimation to the account holder.
+
+  - id: RBC2025-160-4
+    rule: RBC_2025
+    para: Paragraph 160(4), penalty proportionate to the shortfall (savings accounts)
+    verbatim: true
+    text: >-
+      The penal charges shall be directly proportionate to the extent of shortfall observed. In
+      other words, the charges should be a fixed percentage levied on the amount of difference
+      between the actual balance maintained and the minimum balance as agreed upon at the time of
+      opening of account. …
+
+  - id: RBC2025-160-6
+    rule: RBC_2025
+    para: Paragraph 160(6), no negative balance from the penalty (savings accounts)
+    verbatim: true
+    text: >-
+      It shall also be ensured that the balance in the savings account does not turn into negative
+      balance solely on account of levy of charges for non-maintenance of minimum balance.
+
+  - id: RBC2025-209
+    rule: RBC_2025
+    para: Paragraph 209, inoperative accounts
+    verbatim: true
+    text: >-
+      A bank shall not levy penal charges for non-maintenance of minimum balances in any account
+      that is classified as an inoperative account.
+
+  # ---------- Responsible Business Conduct 2025: loan charges ----------
+  - id: RBC2025-327
+    rule: RBC_2025
+    para: Paragraph 327, disclosure of loan fees and charges
+    verbatim: true
+    text: >-
+      … the bank shall transparently disclose to the borrower all information about fees /
+      charges payable for processing the loan application, … and any other matter which affects
+      the interest of the borrower. … Some banks levy, in addition to a processing fee, certain
+      charges which are not initially disclosed to the borrower. Levying such charges
+      subsequently without disclosing the same to the borrower is an unfair practice. …
+
+  - id: RBC2025-348-5
+    rule: RBC_2025
+    para: Paragraph 348(5), Key Facts Statement for loans
+    verbatim: true
+    text: >-
+      Any fees, charges, etc. which are not mentioned in the KFS, cannot be charged by the bank
+      to the borrower at any stage during the term of the loan, without explicit consent of the
+      borrower.
+
+  # ---------- Credit and Debit Cards 2025 ----------
+  - id: CARDS2025-85
+    rule: CARDS_2025
+    para: Paragraph 85, card-issuer's liability to compensate
+    verbatim: true
+    text: >-
+      Card-issuers shall be liable to compensate the complainant for the loss of his / her time,
+      expenses, financial loss as well as for the harassment and mental anguish suffered by
+      him/her for the fault of the card-issuer and where the grievance has not been redressed in
+      time. …
