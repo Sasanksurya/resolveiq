@@ -36,7 +36,13 @@ All 188 planted mistakes appear exactly once as an original complaint: UPI 50, A
 ## Labelling decisions
 
 - **Card duplicates → `ATM_DEBIT_CARD`.** The planted duplicates are debit-card POS charges. (`category_map.yaml` lists CARD_DUPLICATE under credit cards because the CFPB product is "Credit card".)
-- **Clause.** UPI → `TAT2019-UPI-4A`, ATM → `TAT2019-ATM-1A`. Card, loan and minimum-balance cases have no specific clause in `config/rbi_clauses.yaml` yet, so "correct rule cited" isn't judged for them.
+- **Clause.** Every planted mistake names one (188 originals; re-filed duplicates stop before retrieval and have none):
+  - UPI → `TAT2019-UPI-4A`, ATM → `TAT2019-ATM-1A`.
+  - Card charged twice → `RBC2025-63-2`. `CARDS2025-85` applies only to a complaint past its 30-day resolution deadline, and no golden case is.
+  - Loan fee → `RBC2025-348-5` if the loan started on or after 1 October 2024, else `RBC2025-327`.
+  - Minimum balance → `RBC2025-160-1` (savings), `RBC2025-81-3` (current).
+  Loan and minimum-balance rows also record the bank facts used (`loan_type`, `loan_sanctioned_on`, `account_type`), so the retrieval flow can run without the bank.
+- **"Right clause ranked first" is partly by construction.** For card, loan and minimum-balance cases the pipeline picks the clauses in code, so these 105 rows mostly test that choice. UPI and ATM (83 rows) are the ones that test search.
 - **Regional wording isn't adjusted to the keyword rules.** For example, a Telugu-English ATM complaint says "cash raaledu", which the current rules don't recognise. The right answer is still "bank at fault". If the pipeline misses it, the scorecard shows that as a gap rather than hiding it.
 - **Duplicates stop at dedup**, so their verify, refund and blame fields aren't judged (`None`).
 

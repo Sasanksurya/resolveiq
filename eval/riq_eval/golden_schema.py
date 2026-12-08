@@ -8,7 +8,7 @@ category of a deliberately vague complaint).
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
@@ -46,7 +46,11 @@ class Expected(_Strict):
     refund: Decimal | None = None
     compensation: Decimal | None = None
     delay_days: int | None = None
-    clause_id: str | None = None          # None when no clause in the index is specific to the case
+    clause_id: str | None = None          # None = not judged (not a planted mistake, or a re-filing)
+    # Bank facts the clause depends on; written only for the cases they apply to
+    loan_type: str | None = None
+    loan_sanctioned_on: date | None = None
+    account_type: str | None = None
     dedup: DedupStatus | None = "unique"
     duplicate_of: str | None = None       # golden id of the earlier complaint
     needs_human_reason: HumanReason | None = None

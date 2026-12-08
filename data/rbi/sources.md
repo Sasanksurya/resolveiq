@@ -55,8 +55,10 @@ git-ignored, so only this list is committed. Links are to rbi.org.in.
 - Page: <https://www.rbi.org.in/scripts/BS_ViewMasDirections.aspx?id=13155>
 - PDF: <https://rbidocs.rbi.org.in/rdocs/notification/PDFs/155MD.PDF> (open in a browser; CAPTCHA)
 - PDF status: downloaded, "Updated as on October 1, 2026". SHA-256: `912d4cafbc1c616d15d0801d98a9f174be5c5591ccc00147ee2afbececb4f2b3`
-- **What we use it for:** a card charged twice. Paragraph 85 (the card issuer
-  compensates for its own fault where the grievance is not redressed in time).
+- **What we use it for:** a card charged twice, only once the complaint is past
+  its resolution deadline (`RBI_RESOLUTION_DAYS`, 30 days from receipt): paragraph
+  85 (the card issuer compensates for its own fault where the grievance is not
+  redressed in time). Before that, only paragraph 63(2) of document 5 is cited.
   Only its first sentence is quoted: the rest still names the 2021 scheme.
 
 ## 1. Integrated Ombudsman Scheme, 2021

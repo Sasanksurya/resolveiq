@@ -162,6 +162,7 @@ services:
       RETRIEVE_TOP_K: ${RETRIEVE_TOP_K:-3}
       REFUND_CREDIT_DAYS: ${REFUND_CREDIT_DAYS:-1}
       VERIFY_AS_OF_DATE: ${VERIFY_AS_OF_DATE:-}
+      RBI_RESOLUTION_DAYS: ${RBI_RESOLUTION_DAYS:-30}
       # Email only (Telegram is optional and disabled). test = allowlisted addresses only.
       NOTIFY_MODE: ${NOTIFY_MODE:-console}
       SMTP_USER: ${SMTP_USER:-}

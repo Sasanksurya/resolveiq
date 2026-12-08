@@ -8,6 +8,9 @@ Rules (RBI circular on harmonised TAT, 20 Sept 2019; see data/rbi/sources.md):
   * Card duplicate, undisclosed loan fee and wrong minimum-balance charge:
     refund only, no per-day compensation.
 
+Separately, the bank has RBI_RESOLUTION_DAYS (30) from receiving a complaint to
+resolve it. That clock applies to every complaint type and decides no money here.
+
 A reversal on the deadline day itself is on time. While the refund is still
 pending, the delay runs up to the "as of" date (VERIFY_AS_OF_DATE, else today in IST).
 
@@ -83,6 +86,22 @@ def refund(amount: Decimal) -> Decimal:
     if amount <= 0:
         raise ValueError("refund amount must be positive")
     return to_money(amount)
+
+
+DEFAULT_RESOLUTION_DAYS = 30
+
+
+def resolution_deadline(received: date, days: int | None = None) -> date:
+    """Last day to resolve a complaint received on `received` (RBI_RESOLUTION_DAYS later)."""
+    if days is None:
+        load_env()
+        days = int(os.environ.get("RBI_RESOLUTION_DAYS") or DEFAULT_RESOLUTION_DAYS)
+    return received + timedelta(days=days)
+
+
+def resolution_overdue(received: date, as_of: date, days: int | None = None) -> bool:
+    """True once the complaint's resolution deadline has passed. The deadline day is on time."""
+    return as_of > resolution_deadline(received, days)
 
 
 DEFAULT_CREDIT_DAYS = 1

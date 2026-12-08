@@ -5,7 +5,8 @@
    The scheme depends on the date the complaint was received: RB-IOS 2021 before
    1 July 2026, RB-IOS 2026 from that day.
    Fee and card cases are narrower still: clause_selection.py names the clause ids
-   (by loan sanction date and account type), so search only orders them.
+   (by loan sanction date, account type and whether the complaint is overdue), so
+   search only orders them.
 2. Vector search (pgvector cosine over ml-service /embed vectors) and BM25 over
    the same clauses each produce a ranking.
 3. Reciprocal-rank fusion merges them: score = sum(1 / (k + rank)).
@@ -206,7 +207,7 @@ def retrieve(text: str, category: str | None, claimed: MistakeType | None, store
     clauses = {c.id: c for c in store.clauses(rules)}
     notes: list[str] = []
     limit = CANDIDATES
-    selected = _selected_ids(claimed, facts)
+    selected = _selected_ids(claimed, facts, received_at)
     if selected is not None:
         notes += [f"{cid} is not in the index: run index_rbi" for cid in selected if cid not in clauses]
         limit = max(len(clauses), 1)  # rank everything, so no selected clause is cut off
@@ -244,11 +245,14 @@ def retrieve(text: str, category: str | None, claimed: MistakeType | None, store
                      escalation=escalation, notes=notes)
 
 
-def _selected_ids(claimed: MistakeType | None, facts: VerifiedFacts | None) -> tuple[str, ...] | None:
+def _selected_ids(claimed: MistakeType | None, facts: VerifiedFacts | None,
+                  received_at: datetime) -> tuple[str, ...] | None:
+    if facts is None:
+        return clause_selection.clause_ids(claimed)
+    overdue = money.resolution_overdue(money.txn_date_ist(received_at), facts.as_of_date)
     return clause_selection.clause_ids(
-        claimed, loan_type=facts.loan_type if facts else None,
-        loan_sanctioned_on=facts.loan_sanctioned_on if facts else None,
-        account_type=facts.account_type if facts else None)
+        claimed, loan_type=facts.loan_type, loan_sanctioned_on=facts.loan_sanctioned_on,
+        account_type=facts.account_type, resolution_overdue=overdue)
 
 
 def _rank(ranking: list[str], cid: str) -> int | None:

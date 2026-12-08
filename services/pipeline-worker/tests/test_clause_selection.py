@@ -35,10 +35,15 @@ def _min_balance(account_type: str) -> VerifiedFacts:
     return verify(bank, 1, t.txn_ref, as_of=date(2026, 11, 28))  # type: ignore[arg-type]
 
 
-def _retrieve(facts: VerifiedFacts | None, mistake: M, category: str, ml: FakeML | None = None, store=None):
+def _retrieve(facts: VerifiedFacts | None, mistake: M, category: str, ml: FakeML | None = None, store=None,
+              received: datetime = RECEIVED):
     store = store or FakeStore(CLAUSES, [c.id for c in CLAUSES])
     return retrieve("please refund this charge", category, mistake, store, ml or FakeML(),  # type: ignore[arg-type]
-                    RECEIVED, facts=facts)
+                    received, facts=facts)
+
+
+def _card_facts(as_of: date) -> VerifiedFacts:
+    return VerifiedFacts(verified=True, customer_id=1, mistake_type=M.CARD_DUPLICATE, as_of_date=as_of)
 
 
 @pytest.mark.parametrize(("sanctioned_on", "clause", "other", "rule_words"), [
@@ -81,11 +86,27 @@ def test_min_balance_clauses_follow_the_account_type(account_type, expected) -> 
     assert {c.id for c in found.clauses} == expected
 
 
-def test_card_charged_twice_cites_compensation_not_the_pos_row() -> None:
-    found = _retrieve(None, M.CARD_DUPLICATE, "ATM_DEBIT_CARD")
-    assert {c.id for c in found.clauses} == {"RBC2025-63-2", "CARDS2025-85"}
+# Received 28 Nov 2026, so the 30-day resolution deadline is 28 Dec.
+@pytest.mark.parametrize(("as_of", "expected"), [
+    (date(2026, 11, 28), {"RBC2025-63-2"}),                    # same day
+    (date(2026, 12, 28), {"RBC2025-63-2"}),                    # the deadline day is on time
+    (date(2026, 12, 29), {"RBC2025-63-2", "CARDS2025-85"}),    # breached
+])
+def test_cards_85_is_added_only_once_the_resolution_deadline_has_passed(as_of, expected) -> None:
+    found = _retrieve(_card_facts(as_of), M.CARD_DUPLICATE, "ATM_DEBIT_CARD")
+    assert {c.id for c in found.clauses} == expected
     assert found.allowed_rules == ["RBC_2025", "CARDS_2025", "IOS_2026"]
     assert not any(c.startswith("TAT2019") for c in found.ids)
+
+
+def test_without_bank_facts_cards_85_is_not_assumed() -> None:
+    assert [c.id for c in _retrieve(None, M.CARD_DUPLICATE, "ATM_DEBIT_CARD").clauses] == ["RBC2025-63-2"]
+
+
+def test_the_resolution_deadline_length_comes_from_the_environment(monkeypatch) -> None:
+    monkeypatch.setenv("RBI_RESOLUTION_DAYS", "10")
+    found = _retrieve(_card_facts(date(2026, 12, 9)), M.CARD_DUPLICATE, "ATM_DEBIT_CARD")
+    assert "CARDS2025-85" in found.ids
 
 
 def test_every_selected_clause_survives_when_ml_service_is_down() -> None:
@@ -96,7 +117,7 @@ def test_every_selected_clause_survives_when_ml_service_is_down() -> None:
 
 def test_a_selected_clause_missing_from_the_index_is_reported() -> None:
     stale = FakeStore(tuple(c for c in CLAUSES if c.id != "CARDS2025-85"), [])
-    found = _retrieve(None, M.CARD_DUPLICATE, "ATM_DEBIT_CARD", store=stale)
+    found = _retrieve(_card_facts(date(2027, 1, 15)), M.CARD_DUPLICATE, "ATM_DEBIT_CARD", store=stale)
     assert [c.id for c in found.clauses] == ["RBC2025-63-2"]
     assert any("CARDS2025-85 is not in the index" in n for n in found.notes)
 
@@ -109,7 +130,7 @@ def test_upi_and_atm_are_still_left_to_search() -> None:
 
 def test_selected_ids_exist_and_carry_no_date_a_draft_could_copy() -> None:
     by_id = {c.id: c for c in CLAUSES}
-    for ids in (cs.CARD_DUPLICATE_CLAUSES, cs.LOAN_KFS_CLAUSES, cs.LOAN_DISCLOSURE_CLAUSES,
+    for ids in (cs.CARD_DUPLICATE_CLAUSES, cs.CARD_OVERDUE_CLAUSES, cs.LOAN_KFS_CLAUSES, cs.LOAN_DISCLOSURE_CLAUSES,
                 cs.MIN_BALANCE_SAVINGS_CLAUSES, cs.MIN_BALANCE_OTHER_CLAUSES):
         for cid in ids:
             clause = by_id[cid]

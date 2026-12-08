@@ -19,7 +19,7 @@ import random
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -44,9 +44,14 @@ CATEGORY = {
     "LOAN_UNDISCLOSED_FEE": "FAIR_PRACTICES_CODE",
     "WRONG_MIN_BALANCE_CHARGE": "CHARGES",
 }
-# The clause the draft should cite. Only UPI and ATM have a specific clause in
-# config/rbi_clauses.yaml so far; the others are not judged on this.
-CLAUSE = {"UPI_FAILED_NO_CREDIT": "TAT2019-UPI-4A", "ATM_NOT_DISPENSED": "TAT2019-ATM-1A"}
+# The clause the draft should cite. Loan fees and minimum-balance charges also depend
+# on the bank's records: see Builder.clause_labels. Written independently of the
+# pipeline's clause_selection.py, so the two can disagree.
+CLAUSE = {"UPI_FAILED_NO_CREDIT": "TAT2019-UPI-4A", "ATM_NOT_DISPENSED": "TAT2019-ATM-1A",
+          # Cards para 85 is added only for overdue complaints; none here is overdue
+          "CARD_DUPLICATE": "RBC2025-63-2"}
+KFS_LOANS_FROM = date(2024, 10, 1)  # RBC Directions 2025, para 348
+BANK_FACT_FIELDS = ("loan_type", "loan_sanctioned_on", "account_type")
 # Verify can find these by scanning the account when no ref is given (not ATM: needs the ref).
 SCANNABLE = {"UPI_FAILED_NO_CREDIT", "LOAN_UNDISCLOSED_FEE", "WRONG_MIN_BALANCE_CHARGE"}
 
@@ -76,6 +81,17 @@ class Draft:
     key: str = ""                       # stable handle, used to point duplicates at originals
     duplicate_of_key: str | None = None
     meta: dict = field(default_factory=dict)
+
+
+def clause_labels(snap: BankSnapshot, category: str, txn: Txn) -> dict:
+    if category == "LOAN_UNDISCLOSED_FEE":
+        loan = snap.loans[txn.description.split(" - ")[-1]]
+        clause = "RBC2025-348-5" if loan.start_date >= KFS_LOANS_FROM else "RBC2025-327"
+        return dict(clause_id=clause, loan_type=loan.loan_type, loan_sanctioned_on=loan.start_date)
+    if category == "WRONG_MIN_BALANCE_CHARGE":
+        kind = snap.accounts[txn.account_id].account_type
+        return dict(clause_id="RBC2025-160-1" if kind == "savings" else "RBC2025-81-3", account_type=kind)
+    return dict(clause_id=CLAUSE.get(category))
 
 
 class Builder:
@@ -128,7 +144,7 @@ class Builder:
     def mistake_expected(self, row: KeyRow, txn: Txn, text: str, pii: list[str]) -> dict:
         return dict(status="awaiting_approval", rbi_category=CATEGORY[row.category], bank_at_fault=True,
                     verified=True, mistake_type=row.category, txn_ref=row.txn_ref, refund=row.refund,
-                    compensation=row.compensation, delay_days=row.delay_days, clause_id=CLAUSE.get(row.category),
+                    compensation=row.compensation, delay_days=row.delay_days, **clause_labels(self.snap, row.category, txn),
                     pii_values=self.payee_pii(txn, text) + pii)
 
     def add_mistake(self, row: KeyRow, group: str, language: str) -> None:
@@ -360,7 +376,8 @@ def write_golden(cases: list[GoldenCase], path: Path = GOLDEN_PATH) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as f:
         for case in cases:
-            f.write(case.model_dump_json() + "\n")
+            unused = {name for name in BANK_FACT_FIELDS if getattr(case.expected, name) is None}
+            f.write(case.model_dump_json(exclude={"expected": unused}) + "\n")
 
 
 def read_golden(path: Path = GOLDEN_PATH) -> list[GoldenCase]:
@@ -389,6 +406,11 @@ def check(cases: list[GoldenCase], snap: BankSnapshot) -> list[str]:
             if row is None:
                 problems.append(f"{c.id}: bank-fault case without an answer-key row")
                 continue
+            if not e.duplicate_of:
+                labels = clause_labels(snap, row.category, snap.txns[row.txn_ref])
+                wrong = {name: value for name, value in labels.items() if getattr(e, name) != value}
+                if wrong:
+                    problems.append(f"{c.id}: clause labels should be {wrong}")
             got = (e.txn_ref, e.mistake_type, e.refund, e.compensation, e.delay_days)
             want = (row.txn_ref, row.category, row.refund, row.compensation, row.delay_days)
             if got != want:

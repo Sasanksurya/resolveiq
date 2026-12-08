@@ -820,4 +820,4 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **`services/pipeline-worker/sql/migrations/002_rbi_chunks_allow_rbc_cards_2025.sql`:** lets `riq.rbi_chunks` hold the two new documents' clauses. *Key concept:* *check constraint* (the database refuses values it doesn't know).
 - **`services/pipeline-worker/tests/test_clause_selection.py`:** both sides of 1 October 2024, savings and current accounts, the card case, and that no selected clause carries a date a draft could copy into a reply. *Key concept:* *boundary test* (the day before and the first day).
 - **Verbatim quotes:** every new clause in `config/rbi_clauses.yaml` was compared with the PDF word for word. `…` marks text left out.
-
+- **Cards paragraph 85 and the deadline:** `money.resolution_overdue` compares the day the complaint was received plus 30 days with the "as of" date; only then does a duplicate-card reply get paragraph 85. *Key concept:* a rule with two conditions (the bank was at fault *and* took too long) needs both checked in code.
