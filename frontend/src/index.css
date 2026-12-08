@@ -1,1 +1,37 @@
 @import "tailwindcss";
+
+/* Signature v2: dark rail, dark hero card, gold total. */
+@theme {
+  --font-sans: Inter, system-ui, sans-serif;
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --color-page: #e6eaf0;
+  --color-ink: #0b1220;
+  --color-rail: #0a101d;
+  --color-hero: #0f1b33;
+  --color-line: #24324f;
+  --color-gold: #e3b85c;
+  --color-goldsoft: #f2d18b;
+  --color-muted: #56617a;
+  --color-dim: #93a0b8;
+}
+
+body {
+  background: var(--color-page);
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+@layer components {
+  .card { @apply rounded-[18px] bg-white p-5 shadow-[0_1px_2px_rgba(11,18,32,.05),0_10px_28px_rgba(11,18,32,.07)]; }
+  .lab { @apply text-[11px] font-semibold uppercase tracking-[.09em] text-muted; }
+  .btn { @apply rounded-xl border border-[#cbd3e0] bg-white px-4 py-2.5 text-[13px] font-medium text-[#2e3a4e] disabled:opacity-40; }
+  .btn-dark { @apply rounded-xl border border-rail bg-rail px-5 py-2.5 text-[13px] font-semibold text-white disabled:opacity-40; }
+  .field { @apply rounded-xl border border-[#cbd3e0] bg-[#f7f9fc] px-3 py-2 text-[13px] text-ink; }
+  .table { @apply w-full text-left text-[13px] [&_td]:border-t [&_td]:border-[#eef1f6] [&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3 [&_th]:py-2 [&_th]:font-semibold [&_th]:text-muted; }
+}
+
+@media print {
+  body { background: #fff; }
+  .no-print { display: none !important; }
+  .card { box-shadow: none; border: 1px solid #cbd3e0; break-inside: avoid; }
+}

@@ -112,15 +112,16 @@ def setup_stack() -> None:
     migrate(gate_url)
     with connect(gate_url) as conn:
         index(conn, MLClient("http://127.0.0.1:8002", 120.0), load_clauses())
-    password = secrets.token_urlsafe(18)
-    state.update(password=password, admin=admin)
+    password, checker_password = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
+    state.update(password=password, checker_password=checker_password, admin=admin)
     env = {**os.environ,
            "APP_DATABASE_URL": make_conninfo(gate_url, user=GATE_ROLE, password=role_pw),
            "REDIS_URL": "",                       # no queue: the gateway runs cases in-process
            "LLM_PROVIDER": "mock", "NOTIFY_MODE": "console", "SHADOW_MODE": "1",
            "MOCK_BANK_URL": "http://127.0.0.1:8001", "ML_SERVICE_URL": "http://127.0.0.1:8002",
            "VERIFY_AS_OF_DATE": "2026-11-28", "ANALYST_USERNAME": "gate8",
-           "ANALYST_PASSWORD_HASH": hash_password(password), "MANAGER_USERNAME": "", "MANAGER_PASSWORD_HASH": "",
+           "ANALYST_PASSWORD_HASH": hash_password(password), "MANAGER_USERNAME": "gate8-checker",
+           "MANAGER_PASSWORD_HASH": hash_password(checker_password),
            "BANK_WEBHOOK_URL": "", "RATE_LIMIT_COMPLAINTS": "600/minute", "NOTIFIER_POLL_S": "1"}
     SCRATCH.mkdir(parents=True, exist_ok=True)
     gw_log, nt_log = open(SCRATCH / "gateway.log", "w"), open(SCRATCH / "notifier.log", "w")
@@ -152,6 +153,13 @@ def analyst() -> dict:
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
+def checker() -> dict:
+    r = httpx.post(f"{BASE}/v1/auth/login",
+                   json={"username": "gate8-checker", "password": state["checker_password"]})
+    r.raise_for_status()
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
 def case(case_id: str) -> dict:
     r = httpx.get(f"{BASE}/v1/cases/{case_id}", headers=state["auth"], timeout=10)
     r.raise_for_status()
@@ -175,7 +183,10 @@ def check_sdk() -> str:
             f"case ended {case(accepted.case_id)['status']}"
         mid = riq.complaints.status(accepted.case_id)
         r = httpx.post(f"{BASE}/v1/cases/{accepted.case_id}/approve", headers=state["auth"])
-        assert r.status_code == 200, f"approve {r.status_code}"
+        assert r.status_code == 200 and r.json()["status"] == "pending_checker", f"approve {r.status_code} {r.text}"
+        r = httpx.post(f"{BASE}/v1/cases/{accepted.case_id}/check", headers=checker(),  # over Rs 10,000
+                       json={"decision": "approve"})
+        assert r.status_code == 200 and r.json()["status"] == "approved", f"check {r.status_code} {r.text}"
         final = wait(lambda: (s := riq.complaints.status(accepted.case_id)).status == "Resolved"
                      and len(s.messages) == 3 and s, 60)
         assert final, "status never reached Resolved with 3 messages"
@@ -184,7 +195,7 @@ def check_sdk() -> str:
         body = json.dumps({"event": "complaint.resolved", "case_id": accepted.case_id}).encode()
         event = riq.webhooks.verify(body, sign("gate-secret", body), "gate-secret")
         assert event["case_id"] == accepted.case_id
-    return (f"create → {accepted.case_id} (idempotent retry → same case); status {mid.status!r} → approved → "
+    return (f"create → {accepted.case_id} (idempotent retry → same case); status {mid.status!r} → maker → checker approved → "
             f"{final.status!r} with messages {[m.status for m in final.messages]}; customers.complaints(201) lists "
             "it; webhooks.verify accepts the gateway's signature")
 

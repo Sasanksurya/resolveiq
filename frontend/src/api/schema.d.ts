@@ -89,6 +89,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cases/{case_id}/assistant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask Assistant */
+        post: operations["ask_assistant_v1_cases__case_id__assistant_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check */
+        post: operations["check_v1_cases__case_id__check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cases/{case_id}/edit": {
         parameters: {
             query?: never;
@@ -180,10 +214,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Dashboard */
+        get: operations["dashboard_v1_dashboard_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/quality": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Quality */
+        get: operations["quality_v1_quality_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/mis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Mis */
+        get: operations["mis_v1_reports_mis_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AssistantIn */
+        AssistantIn: {
+            /** Question */
+            question: string;
+        };
         /** AuditEntry */
         AuditEntry: {
             /** Action */
@@ -202,6 +292,8 @@ export interface components {
         };
         /** CaseDetail */
         CaseDetail: {
+            /** Amount */
+            amount?: string | null;
             /** Audit */
             audit: components["schemas"]["AuditEntry"][];
             /** Case Id */
@@ -215,19 +307,38 @@ export interface components {
             /** Customer Id */
             customer_id: number;
             /** Decided At */
-            decided_at: string | null;
+            decided_at?: string | null;
             /** Decided By */
             decided_by: string | null;
             dedup: components["schemas"]["DedupResult"] | null;
             /** Delay Days */
             delay_days?: number | null;
             draft: components["schemas"]["DraftResult"] | null;
+            /**
+             * Escalation Level
+             * @default 1
+             */
+            escalation_level: number;
             /** Final Reply */
             final_reply: string | null;
+            /**
+             * Level Name
+             * @default L1
+             */
+            level_name: string;
+            /** Maker */
+            maker?: string | null;
             /** Mistake Type */
             mistake_type?: string | null;
+            /**
+             * Needs Checker
+             * @default false
+             */
+            needs_checker: boolean;
             /** Needs Human Reasons */
             needs_human_reasons: string[];
+            /** Proposed Reply */
+            proposed_reply?: string | null;
             /** Rbi Category */
             rbi_category: string | null;
             /** Rbi Deadline */
@@ -242,10 +353,15 @@ export interface components {
             /** Source Client */
             source_client: string;
             /**
+             * Stalled
+             * @default false
+             */
+            stalled: boolean;
+            /**
              * Status
              * @enum {string}
              */
-            status: "received" | "processing" | "awaiting_approval" | "needs_human" | "approved" | "edited_and_approved" | "escalated";
+            status: "received" | "processing" | "awaiting_approval" | "needs_human" | "pending_checker" | "approved" | "edited_and_approved" | "escalated";
             /** Txn Ref */
             txn_ref: string | null;
             /** Txn Refs */
@@ -286,6 +402,8 @@ export interface components {
         };
         /** CaseSummary */
         CaseSummary: {
+            /** Amount */
+            amount?: string | null;
             /** Case Id */
             case_id: string;
             /**
@@ -295,10 +413,29 @@ export interface components {
             created_at: string;
             /** Customer Id */
             customer_id: number;
+            /** Decided At */
+            decided_at?: string | null;
             /** Delay Days */
             delay_days?: number | null;
+            /**
+             * Escalation Level
+             * @default 1
+             */
+            escalation_level: number;
+            /**
+             * Level Name
+             * @default L1
+             */
+            level_name: string;
+            /** Maker */
+            maker?: string | null;
             /** Mistake Type */
             mistake_type?: string | null;
+            /**
+             * Needs Checker
+             * @default false
+             */
+            needs_checker: boolean;
             /** Needs Human Reasons */
             needs_human_reasons: string[];
             /** Rbi Category */
@@ -306,10 +443,15 @@ export interface components {
             /** Rbi Deadline */
             rbi_deadline?: string | null;
             /**
+             * Stalled
+             * @default false
+             */
+            stalled: boolean;
+            /**
              * Status
              * @enum {string}
              */
-            status: "received" | "processing" | "awaiting_approval" | "needs_human" | "approved" | "edited_and_approved" | "escalated";
+            status: "received" | "processing" | "awaiting_approval" | "needs_human" | "pending_checker" | "approved" | "edited_and_approved" | "escalated";
             /** Txn Ref */
             txn_ref: string | null;
             /**
@@ -319,6 +461,16 @@ export interface components {
             updated_at: string;
             /** Urgency */
             urgency: string | null;
+        };
+        /** CheckIn */
+        CheckIn: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approve" | "return";
+            /** Note */
+            note?: string | null;
         };
         /** Classification */
         Classification: {
@@ -357,6 +509,8 @@ export interface components {
              * @default false
              */
             second_opinion_asked: boolean;
+            /** Second Opinion Prompt */
+            second_opinion_prompt?: string | null;
             /** Second Opinion Reasons */
             second_opinion_reasons?: string[];
             /**
@@ -388,7 +542,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "received" | "processing" | "awaiting_approval" | "needs_human" | "approved" | "edited_and_approved" | "escalated";
+            status: "received" | "processing" | "awaiting_approval" | "needs_human" | "pending_checker" | "approved" | "edited_and_approved" | "escalated";
         };
         /** ComplaintIn */
         ComplaintIn: {
@@ -399,6 +553,42 @@ export interface components {
             /** Txn Ref */
             txn_ref?: string | null;
         };
+        /** Count */
+        Count: {
+            /** Count */
+            count: number;
+            /** Key */
+            key: string;
+        };
+        /** Dashboard */
+        Dashboard: {
+            /** At Risk */
+            at_risk: number;
+            /** Breached */
+            breached: number;
+            /** By Category */
+            by_category: components["schemas"]["Count"][];
+            /** By Level */
+            by_level: components["schemas"]["Count"][];
+            /** By Status */
+            by_status: components["schemas"]["Count"][];
+            /** Open */
+            open: number;
+            /** Open Amount */
+            open_amount: string;
+            /** Resolution Days */
+            resolution_days: number;
+            /** Resolved */
+            resolved: number;
+            /** Resolved Amount */
+            resolved_amount: string;
+            /** Stalled */
+            stalled: number;
+            /** Total */
+            total: number;
+            /** With Checker */
+            with_checker: number;
+        };
         /** DecisionOut */
         DecisionOut: {
             /** Case Id */
@@ -407,7 +597,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "received" | "processing" | "awaiting_approval" | "needs_human" | "approved" | "edited_and_approved" | "escalated";
+            status: "received" | "processing" | "awaiting_approval" | "needs_human" | "pending_checker" | "approved" | "edited_and_approved" | "escalated";
         };
         /** DedupResult */
         DedupResult: {
@@ -492,6 +682,8 @@ export interface components {
             guardrail_errors?: string[];
             /** Model */
             model?: string | null;
+            /** Prompt */
+            prompt?: string | null;
             /** Reasons */
             reasons?: string[];
             /**
@@ -499,6 +691,10 @@ export interface components {
              * @enum {string}
              */
             status: "drafted" | "needs_human";
+            /** Usage */
+            usage?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** DuplicateMatch */
         DuplicateMatch: {
@@ -548,11 +744,102 @@ export interface components {
             /** Username */
             username: string;
         };
+        /** MisCounts */
+        MisCounts: {
+            /** Disposed */
+            disposed: number;
+            /** Pending End */
+            pending_end: number;
+            /** Pending Over Limit */
+            pending_over_limit: number;
+            /** Pending Start */
+            pending_start: number;
+            /** Received */
+            received: number;
+        };
+        /** MisReport */
+        MisReport: {
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /** Limit Days */
+            limit_days: number;
+            /** Rows */
+            rows: components["schemas"]["MisRow"][];
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            totals: components["schemas"]["MisCounts"];
+        };
+        /** MisRow */
+        MisRow: {
+            /** Category */
+            category: string;
+            /** Disposed */
+            disposed: number;
+            /** Pending End */
+            pending_end: number;
+            /** Pending Over Limit */
+            pending_over_limit: number;
+            /** Pending Start */
+            pending_start: number;
+            /** Received */
+            received: number;
+        };
         /**
          * MistakeType
          * @enum {string}
          */
         MistakeType: "UPI_FAILED_NO_CREDIT" | "ATM_NOT_DISPENSED" | "CARD_DUPLICATE" | "LOAN_UNDISCLOSED_FEE" | "WRONG_MIN_BALANCE_CHARGE";
+        /** Quality */
+        Quality: {
+            /** Metrics */
+            metrics: components["schemas"]["QualityMetric"][];
+            /** Run At */
+            run_at: string | null;
+        };
+        /** QualityMetric */
+        QualityMetric: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "floor" | "ceiling";
+            /** Limit */
+            limit: number;
+            /** Name */
+            name: string;
+            /** Passed */
+            passed: boolean | null;
+            /**
+             * Set
+             * @enum {string}
+             */
+            set: "full" | "subset";
+            /** Value */
+            value: number | null;
+        };
+        /** Reply */
+        Reply: {
+            /** Answer */
+            answer: string;
+            /**
+             * By
+             * @default code
+             */
+            by: string;
+            /**
+             * Refused
+             * @default false
+             */
+            refused: boolean;
+            /** Sources */
+            sources?: string[];
+        };
         /** Retrieval */
         Retrieval: {
             /** Allowed Rules */
@@ -757,7 +1044,7 @@ export interface operations {
     list_cases_v1_cases_get: {
         parameters: {
             query?: {
-                status?: ("received" | "processing" | "awaiting_approval" | "needs_human" | "approved" | "edited_and_approved" | "escalated") | null;
+                status?: ("received" | "processing" | "awaiting_approval" | "needs_human" | "pending_checker" | "approved" | "edited_and_approved" | "escalated") | null;
                 limit?: number;
             };
             header?: never;
@@ -827,6 +1114,76 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_assistant_v1_cases__case_id__assistant_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Reply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_v1_cases__case_id__check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -1002,6 +1359,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CaseStatus"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dashboard_v1_dashboard_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dashboard"];
+                };
+            };
+        };
+    };
+    quality_v1_quality_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Quality"];
+                };
+            };
+        };
+    };
+    mis_v1_reports_mis_get: {
+        parameters: {
+            query: {
+                start: string;
+                end: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MisReport"];
                 };
             };
             /** @description Validation Error */

@@ -166,6 +166,9 @@ def make_client(test_db: str, bank=None, llm=None, **overrides):
 @pytest.fixture(autouse=True)
 def as_of(monkeypatch):
     monkeypatch.setenv("VERIFY_AS_OF_DATE", "2026-11-28")
+    # The shared fixture case is Rs 12,700. Tests of delivery and approval mechanics use one
+    # person; maker-checker is tested at the real limit in test_workflow.py.
+    monkeypatch.setenv("MAKER_CHECKER_LIMIT", "100000")
 
 
 @pytest.fixture

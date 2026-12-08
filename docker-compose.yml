@@ -99,6 +99,8 @@ services:
       VERIFY_AS_OF_DATE: ${VERIFY_AS_OF_DATE:-}
       RATE_LIMIT_COMPLAINTS: ${RATE_LIMIT_COMPLAINTS:-30/minute}
       RATE_LIMIT_LOGIN: ${RATE_LIMIT_LOGIN:-5/minute}
+      MAKER_CHECKER_LIMIT: ${MAKER_CHECKER_LIMIT:-10000}
+      PIPELINE_STALL_MINUTES: ${PIPELINE_STALL_MINUTES:-10}
       # Stage 6: new cases go on the Redis queue and the pipeline-worker runs them.
       REDIS_URL: redis://redis:6379/0
       LLM_BREAKER_FAILURES: ${LLM_BREAKER_FAILURES:-3}

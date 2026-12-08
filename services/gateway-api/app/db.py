@@ -17,7 +17,7 @@ from riq_pipeline.dedup import CaseRef
 APPROVED = {"approved", "edited_and_approved"}
 # Customer-facing status (the "My complaints" page and the status endpoint).
 PUBLIC_STATUS = {"received": "Registered", "processing": "In progress", "awaiting_approval": "In progress",
-                 "needs_human": "In progress", "escalated": "In progress", "approved": "Resolved",
+                 "needs_human": "In progress", "pending_checker": "In progress", "escalated": "In progress", "approved": "Resolved",
                  "edited_and_approved": "Resolved"}
 STATUS_KIND = {"Registered": "status_registered", "In progress": "status_in_progress", "Resolved": "status_resolved"}
 STATUS_TEXT = {
@@ -34,13 +34,16 @@ def status_text(kind: str, case_id: str) -> str:
 STATUS_ACTIONS = {"awaiting_approval", "needs_human", "approved", "edited_and_approved", "escalated"}
 JSON_COLUMNS = {"classification", "dedup", "verified", "retrieval", "draft", "needs_human_reasons",
                 "txn_refs", "redaction_counts", "dedup_facts"}
-PLAIN_COLUMNS = {"status", "rbi_category", "urgency", "final_reply", "decided_by", "decided_at"}
+PLAIN_COLUMNS = {"status", "rbi_category", "urgency", "final_reply", "decided_by", "decided_at",
+                 "escalation_level", "maker", "maker_action", "proposed_reply", "pending_from"}
 NOT_AUDITED = {"embedding", "dedup_facts"}  # vectors and hashes are noise in an audit trail
 # Verify's facts give the list its "age vs RBI deadline" columns (computed by code in Verify).
 VERIFY_COLUMNS = ("verified->>'mistake_type' AS mistake_type, (verified->>'deadline')::date AS rbi_deadline, "
-                  "(verified->>'delay_days')::int AS delay_days")
+                  "(verified->>'delay_days')::int AS delay_days, "
+                  "verified->>'refund' AS refund, verified->>'compensation' AS compensation, "
+                  "draft->'facts'->>'total' AS draft_total")
 LIST_COLUMNS = ("case_id, customer_id, txn_ref, status, rbi_category, urgency, needs_human_reasons, "
-                f"created_at, updated_at, {VERIFY_COLUMNS}")
+                f"created_at, updated_at, decided_at, escalation_level, maker, {VERIFY_COLUMNS}")
 
 
 def make_pool(url: str, **kwargs) -> ConnectionPool:
@@ -139,6 +142,32 @@ class CaseRepo:
                              (case_id, case_id))
             if changes.get("status"):
                 self._status_message(conn, case_id, changes["status"])
+
+    def transition(self, case_id: str, action: str, actor: str, expect: dict[str, Any],
+                   changes: dict[str, Any], note: str | None = None) -> bool:
+        """A person's step that does not finish the case (propose, return, escalate).
+
+        Applied only if the row still holds the `expect` values, so two clicks cannot
+        both win. Returns False when someone else got there first."""
+        columns = [c for c in changes if c in PLAIN_COLUMNS]
+        with self.pool.connection() as conn, conn.transaction():
+            before = conn.execute("SELECT * FROM riq.cases WHERE case_id = %s FOR UPDATE", (case_id,)).fetchone()
+            if before is None or any(before[k] != v for k, v in expect.items()):
+                return False
+            sets = ", ".join(f"{c} = %s" for c in columns)
+            conn.execute(f"UPDATE riq.cases SET {sets}, updated_at = now() WHERE case_id = %s",
+                         (*[changes[c] for c in columns], case_id))
+            after = {c: changes[c] for c in columns if c != "proposed_reply"}
+            after["decision"] = {"action": action, "by": actor, "note": note}
+            self._audit(conn, case_id, actor, action, {c: before[c] for c in after if c in columns}, after)
+            if changes.get("status"):
+                self._status_message(conn, case_id, changes["status"])
+        return True
+
+    def note(self, case_id: str, actor: str, action: str, detail: dict) -> None:
+        """An audit row with no change to the case."""
+        with self.pool.connection() as conn:
+            self._audit(conn, case_id, actor, action, None, detail)
 
     @staticmethod
     def _status_message(conn: psycopg.Connection, case_id: str, status: str) -> None:

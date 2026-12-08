@@ -5,11 +5,11 @@
 Light on RAM: the compose stack is stopped while the cluster runs and started again at the
 end (stop/start only, never `down`, volumes untouched). The kind node is stopped afterwards.
 No Groq calls (LLM_PROVIDER=mock), NOTIFY_MODE=console (nothing leaves the cluster).
-A throwaway analyst password is generated for the cluster; your .env login is not used.
+Throwaway analyst and checker passwords are generated for the cluster; your .env logins are not used.
 
 Checks:
   1 helm install works from scratch      5 HPA scales the worker under load
-  2 all pods healthy                     6 helm uninstall cleans up
+  2 all pods healthy                     6 helm uninstall cleans up (backup PVC kept)
   3 one complaint end to end via ingress 7 RIQ-10002 unchanged (real DB, read only)
   4 kill a pod -> it self-heals and the case resumes
 """
@@ -30,6 +30,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 MAIN = Path(os.environ.get("MAIN_CHECKOUT", Path.home() / "projects" / "resolveiq"))
 NS, REL, CTX = "resolveiq", "riq", "kind-resolveiq"
+BACKUP_PVC = "postgres-backups"
 BASE = "http://127.0.0.1:8081"   # the ingress; Python/glibc doesn't resolve *.localhost,
 HOST = "riq.localhost"            # so the ingress host goes in the Host header
 RESULT_MD = REPO / "docs" / "stages" / "stage-7-gate.md"
@@ -39,6 +40,7 @@ UPI_TEXT = ("My name is Sasank Test. On 20 Nov 2026 I paid Rs 12,000 by UPI to f
 FP_SQL = ("SELECT (SELECT md5(c::text) FROM riq.cases c WHERE case_id = 'RIQ-10002') || ':' || "
           "(SELECT count(*) || ':' || md5(string_agg(a::text, '|' ORDER BY id)) FROM riq.audit_log a "
           "WHERE case_id = 'RIQ-10002')")
+CHECKER = "gate-checker"
 TERMINAL = {"awaiting_approval", "needs_human", "approved", "edited_and_approved", "escalated"}
 STATUS_ACTIONS = {"awaiting_approval", "needs_human"}
 
@@ -110,7 +112,7 @@ def compose(cmd: str) -> None:
 # ---------- phases ----------
 
 
-def phase_cluster_up(password_hash: str) -> None:
+def phase_cluster_up(password_hash: str, checker_hash: str) -> None:
     log("stopping compose (stop only) and starting the kind node")
     compose("stop")
     if "resolveiq" not in sh("kind get clusters", check=False).split():
@@ -127,7 +129,8 @@ def phase_cluster_up(password_hash: str) -> None:
     # From scratch: no release, no namespace, no volumes left from earlier runs.
     sh(f"helm --kube-context {CTX} uninstall {REL} -n {NS} --wait", check=False, timeout=300)
     sh(f"kubectl --context {CTX} delete namespace {NS} --wait --timeout=180s", check=False, timeout=200)
-    sh(f"ANALYST_PASSWORD_HASH='{password_hash}' scripts/k8s_secret.sh", timeout=120)
+    sh(f"ANALYST_PASSWORD_HASH='{password_hash}' MANAGER_USERNAME={CHECKER} "
+       f"MANAGER_PASSWORD_HASH='{checker_hash}' scripts/k8s_secret.sh", timeout=120)
 
 
 def check_install() -> None:
@@ -164,20 +167,29 @@ def analyst_headers(password: str) -> dict:
     return {"Authorization": f"Bearer {body['access_token']}"}
 
 
+def checker_approve(case_id: str, password: str) -> None:
+    status, body = http("POST", "/v1/auth/login", {"username": CHECKER, "password": password})
+    assert status == 200, f"checker login {status}"
+    status, body = http("POST", f"/v1/cases/{case_id}/check", {"decision": "approve"},
+                        {"Authorization": f"Bearer {body['access_token']}"})
+    assert status == 200 and body["status"] == "approved", f"check {status} {body}"
+
+
 def case_of(case_id: str, auth: dict) -> dict:
     status, body = http("GET", f"/v1/cases/{case_id}", headers=auth)
     assert status == 200, f"get case {status}"
     return body
 
 
-def check_end_to_end(auth: dict) -> None:
+def check_end_to_end(auth: dict, checker_password: str) -> None:
     try:
         case_id = file_complaint()
         case = wait(lambda: (c := case_of(case_id, auth))["status"] in TERMINAL and c, 240)
         assert case, "case did not finish in 4 min"
         assert case["status"] == "awaiting_approval", f"case ended {case['status']}: {case.get('needs_human_reasons')}"
         status, body = http("POST", f"/v1/cases/{case_id}/approve", headers=auth)
-        assert status == 200 and body["status"] == "approved", f"approve {status} {body}"
+        assert status == 200 and body["status"] == "pending_checker", f"approve {status} {body}"
+        checker_approve(case_id, checker_password)  # over Rs 10,000: a second person
 
         def resolved():
             s, mine = http("GET", "/intake/customers/201/complaints")
@@ -191,7 +203,7 @@ def check_end_to_end(auth: dict) -> None:
         draft = case["draft"]["draft"]
         record("one complaint end to end through ingress", True,
                f"{case_id}: ingress → frontend → gateway → queue → worker (mock LLM, real ml-service, bank, "
-               f"RBI retrieval) → awaiting_approval (cites {', '.join(draft['citations'])}) → approved → "
+               f"RBI retrieval) → awaiting_approval (cites {', '.join(draft['citations'])}) → maker → checker approved → "
                "customer email (console) + 3 status messages + signed webhook accepted by mock bank")
     except Exception as exc:  # noqa: BLE001
         record("one complaint end to end through ingress", False, str(exc)[:300])
@@ -287,17 +299,25 @@ def check_hpa() -> None:
 
 
 def check_uninstall() -> None:
+    """Everything goes except the backup claim, which the chart keeps on purpose
+    (helm.sh/resource-policy: keep, Stage 9) so backups outlive an uninstall."""
+    kept = f"persistentvolumeclaim/{BACKUP_PVC}"
+
+    def leftovers() -> list[str]:
+        return kc("get all,pvc,ingress,configmap,hpa,job -l app.kubernetes.io/part-of=resolveiq -o name").split()
+
+    def stray_pvs() -> list[str]:  # a PV may stay only if it backs the kept claim
+        items = json.loads(sh(f"kubectl --context {CTX} get pv -o json"))["items"]
+        return [p["metadata"]["name"] for p in items if p["spec"].get("claimRef", {}).get("name") != BACKUP_PVC]
     try:
         sh(f"helm --kube-context {CTX} uninstall {REL} -n {NS} --wait --timeout 5m", timeout=330)
-        left = wait(lambda: not kc("get all,pvc,ingress,configmap,hpa,job -l app.kubernetes.io/part-of=resolveiq "
-                                   "-o name", check=False)
-                    and not sh(f"kubectl --context {CTX} get pv -o name", check=False) and "clean", 120)
-        pods = kc("get pods -o name", check=False)
-        pvs = sh(f"kubectl --context {CTX} get pv -o name", check=False)
-        ok = bool(left) and not pods and not pvs
+        ok = bool(wait(lambda: leftovers() == [kept] and not stray_pvs()
+                       and not kc("get pods -o name") and "clean", 120))
+        detail = (f"no pods, services, jobs, HPA or ingress left; only the backup claim {BACKUP_PVC} kept "
+                  "(by design); namespace + Secret then deleted" if ok else
+                  f"left: {leftovers()} stray pvs={stray_pvs()} pods={kc('get pods -o name')!r}")
         sh(f"kubectl --context {CTX} delete namespace {NS} --wait --timeout=120s", check=False, timeout=150)
-        record("helm uninstall cleans up", ok, "no pods, services, PVCs, PVs, jobs, HPA or ingress left; "
-               "namespace + Secret then deleted" if ok else f"left: pods={pods!r} pvs={pvs!r}")
+        record("helm uninstall cleans up", ok, detail)
     except Exception as exc:  # noqa: BLE001
         record("helm uninstall cleans up", False, str(exc)[:300])
 
@@ -314,18 +334,21 @@ def write_result(before: str, after: str) -> None:
 
 
 def main() -> int:
-    password = secrets.token_urlsafe(18)
-    password_hash = sh(f"uv run --quiet python -c 'from app.auth import hash_password; "
-                       f"print(hash_password(\"{password}\"))'", cwd=REPO / "services" / "gateway-api")
+    def hashed(plain: str) -> str:
+        return sh(f"uv run --quiet python -c 'from app.auth import hash_password; "
+                  f"print(hash_password(\"{plain}\"))'", cwd=REPO / "services" / "gateway-api")
+
+    password, checker_password = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
+    password_hash, checker_hash = hashed(password), hashed(checker_password)
     log("RIQ-10002 fingerprint (real DB, read only)")
     before = fingerprint()
     try:
-        phase_cluster_up(password_hash)
+        phase_cluster_up(password_hash, checker_hash)
         check_install()
         check_pods()
         if results[0][1]:
             auth = wait(lambda: analyst_headers(password), 60)
-            check_end_to_end(auth)
+            check_end_to_end(auth, checker_password)
             check_self_heal(auth)
             check_hpa()
         check_uninstall()

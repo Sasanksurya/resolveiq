@@ -29,13 +29,18 @@ fi
 # The mock bank's answer key is computed as of 2026-11-28, so Verify must count to the same day.
 export VERIFY_AS_OF_DATE=2026-11-28
 
-# A one-off analyst password for this run only. Shell variables win over .env in
-# compose, so the gate gateway accepts it; your own login in .env is unchanged.
+# One-off analyst and checker logins for this run only. Shell variables win over .env in
+# compose, so the gate gateway accepts them; your own logins in .env are unchanged.
 GATE_ANALYST_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')"
 export GATE_ANALYST_PASSWORD
 ANALYST_PASSWORD_HASH="$(cd services/gateway-api && uv run --quiet python -c \
   'import os; from app.auth import hash_password; print(hash_password(os.environ["GATE_ANALYST_PASSWORD"]))')"
 export ANALYST_PASSWORD_HASH
+GATE_MANAGER_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')"
+export GATE_MANAGER_PASSWORD
+MANAGER_PASSWORD_HASH="$(cd services/gateway-api && uv run --quiet python -c \
+  'import os; from app.auth import hash_password; print(hash_password(os.environ["GATE_MANAGER_PASSWORD"]))')"
+export MANAGER_PASSWORD_HASH MANAGER_USERNAME=gate-checker
 
 wait_healthy() {
   local name=$1
@@ -48,7 +53,8 @@ wait_healthy() {
 }
 
 restart_gateway() {  # GROQ_MODEL / GROQ_FALLBACK_MODEL come from the caller's environment
-  compose up -d --no-deps --force-recreate gateway-api >/dev/null
+  # The pipeline-worker is what calls Groq (cases are queued), so it must be recreated too.
+  compose up -d --no-deps --force-recreate gateway-api pipeline-worker >/dev/null
   wait_healthy resolveiq-gateway-api
 }
 
@@ -86,8 +92,8 @@ echo "== check 9b (both Groq models forced to fail)"
 GROQ_MODEL="$MISSING_MODEL" GROQ_FALLBACK_MODEL="$MISSING_MODEL" restart_gateway
 gate all-down || status=1
 
-echo "== restore normal models and your own .env login (for the console recording)"
-unset ANALYST_PASSWORD_HASH
+echo "== restore normal models and your own .env logins (for the console recording)"
+unset ANALYST_PASSWORD_HASH MANAGER_USERNAME MANAGER_PASSWORD_HASH
 restart_gateway
 
 if [[ $status -eq 0 ]]; then echo "STAGE 4 GATE: PASS"; else echo "STAGE 4 GATE: FAIL"; fi

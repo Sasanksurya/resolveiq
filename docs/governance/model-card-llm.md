@@ -14,6 +14,7 @@ Each model sits behind a circuit breaker; when every model fails the case goes t
 ## What the LLM is allowed to do
 * **Draft** a reply's words. Every amount and date must be copied from code-computed FACTS; `guardrails.py` rejects any other number or date, a missing refund or compensation, a citation not retrieved, or PII. Failing twice sends the case to a human with no draft.
 * **Second opinion** on the RBI category when the classifier is unsure.
+* **Case assistant:** answer an officer's free-text question about one case. Read-only; requests to change money are refused before any call, and an answer naming an amount code did not compute is discarded. Not covered by the eval gate yet.
 
 It never computes money, never decides a case, and never sends anything: a person approves every reply ([human-in-the-loop.md](human-in-the-loop.md)).
 
@@ -23,6 +24,7 @@ It never computes money, never decides a case, and never sends anything: a perso
 |---|---|---|---|
 | `draft_reply` | **v1** | `riq_pipeline/draft.py` (Draft) | none |
 | `classify_second_opinion` | **v1** | `riq_pipeline/classify.py` (SecondOpinion) | categories, issues |
+| `case_assistant` | **v1** | `gateway-api/app/assistant.py` (LLMAnswer) | none |
 
 * Stored in `config/prompts/<id>.md`; every locked version's SHA-256 is in `config/prompts/prompts.lock.json` (the version history). Changing the text without bumping `version` fails CI.
 * Every LLM call logs prompt id/version/sha, model, tokens in/out and latency (event `llm_call`); each draft stores `prompt` (e.g. `draft_reply@v1`), `model` and `usage` on the case.

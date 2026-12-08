@@ -21,6 +21,9 @@ export function mockFetch(routes: Record<string, Handler>) {
       const [m, path] = k.includes(" ") ? k.split(" ") : ["GET", k];
       return m === method && url.includes(path);
     });
+    // The console frame loads counts and the queue on every page; tests that don't care get empty ones.
+    if (!key && url.includes("/v1/dashboard")) return json(null, 503);
+    if (!key && /\/v1\/cases(\?|$)/.test(url)) return json([]);
     if (!key) throw new Error(`unexpected fetch ${method} ${url}`);
     return routes[key](url, init);
   });
@@ -52,7 +55,8 @@ export function makeCase(overrides: Partial<CaseDetail> = {}): CaseDetail {
     case_id: "RIQ-10002", customer_id: 33, txn_ref: "UPI196001338908", status: "awaiting_approval",
     rbi_category: "DIGITAL_BANKING", urgency: "high", needs_human_reasons: [], created_at: now, updated_at: now,
     mistake_type: "UPI_FAILED_NO_CREDIT", rbi_deadline: "2026-11-22", delay_days: 6,
-    source_client: "bank", redacted_text: "I sent Rs 16,949.82 by UPI to <UPI_ID_1>.", redaction_counts: { UPI_ID: 1 },
+    amount: "17649.82", needs_checker: false, escalation_level: 1, level_name: "L1", maker: null, stalled: false,
+    proposed_reply: null, source_client: "bank", redacted_text: "I sent Rs 16,949.82 by UPI to <UPI_ID_1>.", redaction_counts: { UPI_ID: 1 },
     txn_refs: ["UPI196001338908"],
     classification: { rbi_category: "DIGITAL_BANKING", source: "llm", model_category: "DEPOSIT_ACCOUNTS",
       model_confidence: 0.73, hint_category: "DIGITAL_BANKING", hint_terms: ["UPI"], second_opinion_asked: true,

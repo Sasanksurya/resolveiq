@@ -22,6 +22,7 @@ class NotWaiting(Exception):
 class Pipeline:
     def __init__(self, repo: CaseRepo, bank, ml, llm, checkpointer) -> None:
         self.repo = repo
+        self.llm = llm  # also used by the case assistant
 
         @contextmanager
         def chunk_store() -> Iterator[PgChunkStore]:

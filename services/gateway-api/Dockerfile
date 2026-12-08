@@ -27,6 +27,8 @@ RUN useradd --system --uid 10001 --no-create-home appuser
 COPY --from=build /opt/venv /opt/venv
 # Same layout as the repo: riq_pipeline finds /srv/config/*.yaml; migrate finds the SQL files.
 COPY config /srv/config
+# Last evaluation run, shown on the console's Quality page
+COPY eval/baseline.json eval/thresholds.yaml /srv/eval/
 COPY --from=build /srv/services/pipeline-worker /srv/services/pipeline-worker
 COPY --from=build /srv/services/notification-service /srv/services/notification-service
 WORKDIR /srv/services/gateway-api

@@ -333,7 +333,10 @@ def check_approval_email(g: Gate, notifier: Notifier) -> str:
         cid = file(client, key="approve-email-01", customer_id=TEST_CUSTOMER_ID).json()["case_id"]
         drain(rt, queue)
         need(repo.get(cid)["status"] == "awaiting_approval", repo.get(cid)["status"])
-        r = client.post(f"/v1/cases/{cid}/approve", headers=login(client))
+        r = client.post(f"/v1/cases/{cid}/approve", headers=login(client))  # maker: over Rs 10,000
+        need(r.status_code == 200 and r.json()["status"] == "pending_checker", r.text)
+        need(not repo.outbox_rows(cid, "customer_reply"), "reply queued before the checker approved")
+        r = client.post(f"/v1/cases/{cid}/check", headers=login(client, "meera"), json={"decision": "approve"})
         need(r.status_code == 200 and r.json()["status"] == "approved", r.text)
         results = rt.outbox.run_once()
         rows = repo.outbox_rows(cid)
@@ -342,7 +345,7 @@ def check_approval_email(g: Gate, notifier: Notifier) -> str:
         need(repo.outbox_rows(cid)[0]["attempts"] == 1, "sent more than once")
         mails = [d for subj, d in SENT if cid in subj]
         need([d.status for d in mails] == ["sent"], f"customer deliveries {mails}")
-    return (f"Analyst approved {cid} via the API → 1 outbox row (same transaction) → Gmail SMTP sent the reply "
+    return (f"Analyst proposed and manager approved {cid} via the API → 1 outbox row (same transaction) → Gmail SMTP sent the reply "
             "to the test customer's address from the mock bank (allowlisted, NOTIFY_MODE=test); not resent.")
 
 

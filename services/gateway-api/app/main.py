@@ -4,6 +4,8 @@ Bank side (X-API-Key):   POST /v1/complaints  (Idempotency-Key header, 202 + cas
 Console side (JWT):      GET /v1/cases, GET /v1/cases/{id},
                          POST /v1/cases/{id}/approve | edit | escalate
                          POST /v1/auth/login
+                         POST /v1/cases/{id}/check (manager) | assistant
+                         GET /v1/dashboard, /v1/reports/mis, /v1/quality
 Ops:                     GET /health, GET /metrics (Prometheus), OpenAPI at /docs
 
 Every response for a case carries X-Correlation-ID (the case id); log lines carry it too.
@@ -20,6 +22,7 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import date
 from typing import Annotated
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
@@ -32,20 +35,25 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
-from app import auth
+from app import assistant, auth, reports, workflow
 from app.auth import User, require_bank_client, require_user
 from app.config import Settings, get_settings
 from app.db import CaseRepo, make_checkpointer_pool, make_pool
 from app.models import (
+    AssistantIn,
     CaseDetail,
     CaseStatus,
     CaseSummary,
+    CheckIn,
     ComplaintAccepted,
     ComplaintIn,
+    Dashboard,
     DecisionOut,
     EditIn,
     EscalateIn,
     LoginIn,
+    MisReport,
+    Quality,
     Status,
     Token,
 )
@@ -206,36 +214,110 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
     def list_cases(request: Request, user: Annotated[User, Depends(require_user)],
                    status_filter: Annotated[Status | None, Query(alias="status")] = None,
                    limit: Annotated[int, Query(ge=1, le=200)] = 50) -> list[dict]:
-        return repo_of(request).list(status_filter, limit)
+        return [workflow.decorate(c) for c in repo_of(request).list(status_filter, limit)]
 
     @app.get("/v1/cases/{case_id}", response_model=CaseDetail)
     def get_case(case_id: str, request: Request, user: Annotated[User, Depends(require_user)]) -> dict:
-        return _case_or_404(repo_of(request), case_id)
+        return workflow.decorate(_case_or_404(repo_of(request), case_id))
 
     @app.post("/v1/cases/{case_id}/approve", response_model=DecisionOut)
     def approve(case_id: str, request: Request, user: Annotated[User, Depends(require_user)]) -> DecisionOut:
         case = _case_or_404(repo_of(request), case_id)
-        _require_status(case, {"awaiting_approval"})
-        body = (case.get("draft") or {}).get("draft", {}).get("body")
-        return _decide(request, case_id, {"action": "approve", "by": user.username, "body": body})
+        _require_status(case, {"awaiting_approval", "escalated"})
+        draft = case.get("draft") or {}
+        body = (draft.get("draft") or {}).get("body")
+        if draft.get("status") != "drafted" or case.get("needs_human_reasons") or not body:
+            raise HTTPException(status.HTTP_409_CONFLICT, "there is no accepted draft to approve; edit it instead")
+        return _close_or_propose(request, case, "approve", user, body)
 
     @app.post("/v1/cases/{case_id}/edit", response_model=DecisionOut)
     def edit(case_id: str, request: Request, payload: EditIn,
              user: Annotated[User, Depends(require_user)]) -> DecisionOut:
         case = _case_or_404(repo_of(request), case_id)
-        _require_status(case, {"awaiting_approval", "needs_human"})
+        _require_status(case, {"awaiting_approval", "needs_human", "escalated"})
         errors = check_edited_reply(case, payload.body)
         if errors:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, {"guardrail_errors": errors})
-        return _decide(request, case_id, {"action": "edit", "by": user.username, "body": payload.body})
+        return _close_or_propose(request, case, "edit", user, payload.body)
+
+    @app.post("/v1/cases/{case_id}/check", response_model=DecisionOut)
+    def check(case_id: str, request: Request, payload: CheckIn,
+              user: Annotated[User, Depends(require_user)]) -> DecisionOut:
+        repo = repo_of(request)
+        case = _case_or_404(repo, case_id)
+        _require_status(case, {"pending_checker"})
+        if user.role != "manager":
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "only a manager can act as checker")
+        if user.username == case["maker"]:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "the maker cannot also be the checker")
+        if payload.decision == "return":
+            if not (payload.note or "").strip():
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "say why you are returning it")
+            back = {"status": case["pending_from"], "maker": None, "maker_action": None,
+                    "proposed_reply": None, "pending_from": None}
+            _transition(repo, case, "returned", user, back, payload.note)
+            return DecisionOut(case_id=case_id, status=case["pending_from"])
+        return _decide(request, case_id, {"action": case["maker_action"], "by": user.username,
+                                          "body": case["proposed_reply"], "maker": case["maker"],
+                                          "note": payload.note})
 
     @app.post("/v1/cases/{case_id}/escalate", response_model=DecisionOut)
     def escalate(case_id: str, request: Request, user: Annotated[User, Depends(require_user)],
                  payload: EscalateIn | None = None) -> DecisionOut:
-        case = _case_or_404(repo_of(request), case_id)
-        _require_status(case, {"awaiting_approval", "needs_human"})
-        note = payload.note if payload else None
-        return _decide(request, case_id, {"action": "escalate", "by": user.username, "note": note})
+        repo = repo_of(request)
+        case = _case_or_404(repo, case_id)
+        allowed = {"awaiting_approval", "needs_human", "escalated"}
+        if not workflow.is_stalled(case):
+            _require_status(case, allowed)
+        _require_open(case)
+        if case["escalation_level"] >= workflow.TOP_LEVEL:
+            raise HTTPException(status.HTTP_409_CONFLICT, "already with the Principal Nodal Officer")
+        _transition(repo, case, "escalated", user,
+                    {"status": "escalated", "escalation_level": case["escalation_level"] + 1},
+                    payload.note if payload else None)
+        return DecisionOut(case_id=case_id, status="escalated")
+
+    @app.post("/v1/cases/{case_id}/assistant", response_model=assistant.Reply)
+    @limiter.limit("20/minute")
+    def ask_assistant(request: Request, case_id: str, payload: AssistantIn,
+                      user: Annotated[User, Depends(require_user)]) -> assistant.Reply:
+        repo = repo_of(request)
+        case = _case_or_404(repo, case_id)
+        reply = assistant.answer(case, payload.question, pipeline_of(request).llm)
+        repo.note(case_id, user.username, "assistant_asked",
+                  {"question": redact(payload.question).text, "refused": reply.refused, "by": reply.by})
+        return reply
+
+    @app.get("/v1/dashboard", response_model=Dashboard)
+    def dashboard(request: Request, user: Annotated[User, Depends(require_user)]) -> dict:
+        return reports.dashboard(repo_of(request), workflow.stall_minutes())
+
+    @app.get("/v1/reports/mis", response_model=MisReport)
+    def mis(request: Request, user: Annotated[User, Depends(require_user)], start: date, end: date) -> dict:
+        if end < start:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "end is before start")
+        return reports.mis(repo_of(request), start, end)
+
+    @app.get("/v1/quality", response_model=Quality)
+    def quality(user: Annotated[User, Depends(require_user)]) -> dict:
+        return reports.quality()
+
+    def _close_or_propose(request: Request, case: dict, action: str, user: User, body: str) -> DecisionOut:
+        """Finish the case, or, over the limit, hand it to a checker."""
+        case_id = case["case_id"]
+        _require_open(case)
+        if not workflow.needs_checker(case, body):
+            return _decide(request, case_id, {"action": action, "by": user.username, "body": body})
+        _transition(repo_of(request), case, "sent_to_checker", user,
+                    {"status": "pending_checker", "maker": user.username, "maker_action": action,
+                     "proposed_reply": body, "pending_from": case["status"]})
+        return DecisionOut(case_id=case_id, status="pending_checker")
+
+    def _transition(repo: CaseRepo, case: dict, action: str, user: User, changes: dict,
+                    note: str | None = None) -> None:
+        expect = {"status": case["status"], "escalation_level": case["escalation_level"]}
+        if not repo.transition(case["case_id"], action, user.username, expect, changes, note):
+            raise HTTPException(status.HTTP_409_CONFLICT, "someone else just changed this case; reload it")
 
     def _decide(request: Request, case_id: str, decision: dict) -> DecisionOut:
         try:
@@ -258,6 +340,11 @@ def _require_status(case: dict, allowed: set[str]) -> None:
     if case["status"] not in allowed:
         raise HTTPException(status.HTTP_409_CONFLICT,
                             f"case is {case['status']}; this action needs {' or '.join(sorted(allowed))}")
+
+
+def _require_open(case: dict) -> None:
+    if workflow.is_closed_escalation(case):
+        raise HTTPException(status.HTTP_409_CONFLICT, "this case was closed by an earlier escalation")
 
 
 def check_edited_reply(case: dict, body: str) -> list[str]:
