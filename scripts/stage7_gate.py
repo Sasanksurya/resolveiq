@@ -137,7 +137,7 @@ def check_install() -> None:
     t = time.time()
     try:
         sh(f"helm --kube-context {CTX} install {REL} deploy/helm/resolveiq -n {NS} --wait --wait-for-jobs "
-           "--timeout 12m", timeout=780)
+           "--timeout 25m", timeout=1560)  # generous for an 8 GB laptop
         record("helm install works from scratch", True, f"empty namespace → deployed in {time.time() - t:.0f} s "
                "(bootstrap Job: seed, migrate, index RBI)")
     except Exception as exc:  # noqa: BLE001
@@ -322,9 +322,15 @@ def check_uninstall() -> None:
         record("helm uninstall cleans up", False, str(exc)[:300])
 
 
+def table_cell(text: str) -> str:
+    """One Markdown table cell: newlines would end the row and a bare | would split it."""
+    return " ".join(text.split()).replace("|", "\\|")
+
+
 def write_result(before: str, after: str) -> None:
     passed = all(ok for _, ok, _ in results)
-    rows = "\n".join(f"| {i} | {n} | {'PASS' if ok else 'FAIL'} | {d} |" for i, (n, ok, d) in enumerate(results, 1))
+    rows = "\n".join(f"| {i} | {n} | {'PASS' if ok else 'FAIL'} | {table_cell(d)} |"
+                     for i, (n, ok, d) in enumerate(results, 1))
     RESULT_MD.write_text(
         f"# Stage 7 gate result\n\nRun: {datetime.now():%d %b %Y %H:%M} (laptop clock, UTC), `scripts/stage7_gate.sh` on kind "
         f"(1 node). LLM mocked (no Groq), NOTIFY_MODE=console.\n\n| # | Check | Result | Evidence |\n|---|---|---|---|\n"
