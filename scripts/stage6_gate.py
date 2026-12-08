@@ -339,13 +339,13 @@ def check_approval_email(g: Gate, notifier: Notifier) -> str:
         r = client.post(f"/v1/cases/{cid}/check", headers=login(client, "meera"), json={"decision": "approve"})
         need(r.status_code == 200 and r.json()["status"] == "approved", r.text)
         results = rt.outbox.run_once()
-        rows = repo.outbox_rows(cid)
+        rows = repo.outbox_rows(cid, "customer_reply")  # the case also has status and webhook rows
         need([x["status"] for x in rows] == ["sent"], f"outbox {rows} / {results}")
         rt.outbox.run_once()
-        need(repo.outbox_rows(cid)[0]["attempts"] == 1, "sent more than once")
+        need(repo.outbox_rows(cid, "customer_reply")[0]["attempts"] == 1, "sent more than once")
         mails = [d for subj, d in SENT if cid in subj]
         need([d.status for d in mails] == ["sent"], f"customer deliveries {mails}")
-    return (f"Analyst proposed and manager approved {cid} via the API → 1 outbox row (same transaction) → Gmail SMTP sent the reply "
+    return (f"Analyst proposed and manager approved {cid} via the API → 1 customer_reply outbox row (same transaction) → Gmail SMTP sent the reply "
             "to the test customer's address from the mock bank (allowlisted, NOTIFY_MODE=test); not resent.")
 
 
