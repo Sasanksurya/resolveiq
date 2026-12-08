@@ -208,7 +208,7 @@ def check_prompt_on_case() -> str:
     assert draft["model"] == "mock-llm" and draft["usage"]["in"] > 0
     drafted = [a for a in c["audit"] if a["action"] == "drafted"]
     assert drafted and drafted[0]["after"]["draft"]["prompt"] == draft["prompt"], "not in the audit trail"
-    log_lines = [json.loads(line.split(" ", 4)[-1]) for line in (SCRATCH / "gateway.log").read_text().splitlines()
+    log_lines = [json.loads(line[line.index("{"):]) for line in (SCRATCH / "gateway.log").read_text().splitlines()
                  if '"llm_call"' in line]
     tagged = [x for x in log_lines if x.get("prompt_id") == "draft_reply"]
     assert tagged and tagged[-1]["prompt_version"] and tagged[-1]["tokens_in"], "llm_call log has no prompt/tokens"
