@@ -125,7 +125,8 @@ def evaluate(clauses: tuple[Clause, ...], vectors, cases: list[dict], ml_url: st
     for case in cases:
         e = case["expected"]
         mistake = MistakeType[e["mistake_type"]] if e.get("mistake_type") else None
-        r = retrieve(redact(case["text"]).text, e["rbi_category"], mistake, store, ml, top_k=k)  # type: ignore[arg-type]
+        r = retrieve(redact(case["text"]).text, e["rbi_category"], mistake, store, ml,
+                     datetime.fromisoformat(case["filed_at"]), top_k=k)  # type: ignore[arg-type]
         ranked = [c.id for c in r.clauses]
         modes.add(("vectors" if r.used_vectors else "bm25") + ("+rerank" if r.reranked else ""))
         hit = recall_at(ranked, e["clause_id"], k)

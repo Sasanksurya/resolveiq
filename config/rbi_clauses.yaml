@@ -7,8 +7,15 @@
 #                    in the PDF, which we could not download). Drafts must not
 #                    put paraphrased text in quote marks.
 #
-# rule matches `rule` in config/category_map.yaml:
-#   TAT_2019 · LIABILITY_2017 · IOS_2021
+# rule:  TAT_2019 · LIABILITY_2017 · IOS_2021 · IOS_2026
+#
+# Two Ombudsman schemes are kept. retrieve.py picks one by the date the complaint
+# was received: before 1 July 2026 -> IOS_2021, from that day -> IOS_2026
+# (RB-IOS 2026, clause 20). In category_map.yaml, `rule: IOS_2021` means "the
+# Ombudsman scheme" and gets the same date choice.
+#
+# IOS2026-* text was checked against the PDF in data/raw/rbi/
+# (rbi_integrated_ombudsman_scheme_2026.pdf, SHA-256 in data/rbi/sources.md).
 # Money and dates are never taken from here at run time: money.py computes them.
 
 version: 1
@@ -27,6 +34,10 @@ documents:
     title: Reserve Bank – Integrated Ombudsman Scheme, 2021
     reference: CEPD.PRD.No.S873/13.01.001/2021-22, 12 Nov 2021
     url: https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=12192&Mode=0
+  IOS_2026:
+    title: Reserve Bank – Integrated Ombudsman Scheme, 2026
+    reference: Reserve Bank – Integrated Ombudsman Scheme, 2026, in force from 1 July 2026
+    url: https://www.rbi.org.in/commonman/english/scripts/FAQs.aspx?Id=3407
 
 clauses:
   # ---------- TAT 2019: failed transactions ----------
@@ -175,3 +186,41 @@ clauses:
       Ombudsman Scheme for Non-Banking Financial Companies, 2018; and (iii) the Ombudsman Scheme
       for Digital Transactions, 2019 into the Reserve Bank - Integrated Ombudsman Scheme, 2021
       (the Scheme).
+
+  # ---------- Integrated Ombudsman Scheme 2026: complaints received from 1 July 2026 ----------
+  - id: IOS2026-ESCALATION
+    rule: IOS_2026
+    para: Clause 10(1)(e) to (g)
+    verbatim: true
+    text: >-
+      … the Complainant had first made a complaint in writing or through any other mode to the
+      Regulated Entity concerned, where proof of having made a complaint can be produced by the
+      Complainant, before making a complaint under the Scheme; and (f) the Complainant has not
+      received any reply within 30 days or within the time specified by the Reserve Bank,
+      National Payments Corporation of India, or under Card Network guidelines, if any, whichever
+      is higher after the Regulated Entity received the complaint; or the Complainant is not
+      satisfied with the reply / resolution provided by the Regulated Entity; and (g) the
+      complaint is made to the RBI Ombudsman within 90 days from the date on which the timeline
+      specified in sub-clause (1)(f) expires or the date of the last communication from the
+      concerned Regulated Entity, whichever is later …
+
+  - id: IOS2026-GROUND
+    rule: IOS_2026
+    para: Clause 9
+    verbatim: true
+    text: >-
+      Any customer aggrieved by an act or omission of a Regulated Entity resulting in deficiency
+      in service may file a complaint under the Scheme personally or through an authorised
+      representative as defined under clause 3(1)(c).
+
+  - id: IOS2026-REPEAL
+    rule: IOS_2026
+    para: Clause 20
+    verbatim: true
+    text: >-
+      (1) The Reserve Bank – Integrated Ombudsman Scheme, 2021, shall stand repealed as on
+      July 01, 2026. (2) The adjudication of complaints under the Reserve Bank – Integrated
+      Ombudsman Scheme, 2021, received before July 01, 2026, appeals arising from decisions made
+      under the said Scheme, and the execution of Awards issued thereunder shall continue to be
+      governed by the provisions of the Reserve Bank – Integrated Ombudsman Scheme, 2021 and the
+      instructions of the Reserve Bank issued thereunder.

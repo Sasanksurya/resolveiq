@@ -843,7 +843,7 @@ export interface components {
         /** Retrieval */
         Retrieval: {
             /** Allowed Rules */
-            allowed_rules: ("TAT_2019" | "LIABILITY_2017" | "IOS_2021")[];
+            allowed_rules: ("TAT_2019" | "LIABILITY_2017" | "IOS_2021" | "IOS_2026")[];
             /** Clauses */
             clauses: components["schemas"]["RetrievedClause"][];
             escalation?: components["schemas"]["RetrievedClause"] | null;
@@ -870,7 +870,7 @@ export interface components {
              * Rule
              * @enum {string}
              */
-            rule: "TAT_2019" | "LIABILITY_2017" | "IOS_2021";
+            rule: "TAT_2019" | "LIABILITY_2017" | "IOS_2021" | "IOS_2026";
             /** Score */
             score: number;
             /** Text */

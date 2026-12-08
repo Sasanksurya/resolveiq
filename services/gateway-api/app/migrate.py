@@ -16,6 +16,7 @@ from pathlib import Path
 import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
+from riq_pipeline import migrations
 
 from app.config import app_role, load_repo_env
 
@@ -47,6 +48,7 @@ def migrate(admin_url: str) -> None:
     with psycopg.connect(admin_url, autocommit=True) as conn:
         ensure_role(conn, user, password)
         conn.execute(RBI_CHUNKS_SQL.read_text(encoding="utf-8"))
+        migrations.apply(conn)  # changes to existing tables (sql/migrations/)
         conn.execute("CREATE SCHEMA IF NOT EXISTS riq_graph")
     setup_checkpointer(admin_url)
     with psycopg.connect(admin_url, autocommit=True) as conn:  # grants last: covers checkpoint tables

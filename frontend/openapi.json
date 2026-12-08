@@ -1642,7 +1642,8 @@
               "enum": [
                 "TAT_2019",
                 "LIABILITY_2017",
-                "IOS_2021"
+                "IOS_2021",
+                "IOS_2026"
               ],
               "type": "string"
             },
@@ -1725,7 +1726,8 @@
             "enum": [
               "TAT_2019",
               "LIABILITY_2017",
-              "IOS_2021"
+              "IOS_2021",
+              "IOS_2026"
             ],
             "title": "Rule",
             "type": "string"

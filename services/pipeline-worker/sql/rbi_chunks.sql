@@ -1,6 +1,7 @@
 -- RBI clause chunks for hybrid retrieval (vectors here; BM25 runs in Python over
 -- the same rows). Rebuilt by `uv run python -m riq_pipeline.index_rbi`.
 -- Source of truth is config/rbi_clauses.yaml; this table is a derived index.
+-- This file only creates the table. Later changes to it go in sql/migrations/.
 
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE SCHEMA IF NOT EXISTS riq;

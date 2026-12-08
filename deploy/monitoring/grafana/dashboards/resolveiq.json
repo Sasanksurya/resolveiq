@@ -621,7 +621,7 @@
       "id": 18,
       "type": "stat",
       "title": "Deadline breaches / at risk",
-      "description": "RB-IOS 2021: the customer may go to the Ombudsman after 30 days without a reply.",
+      "description": "RB-IOS 2026: the customer may go to the Ombudsman after 30 days without a reply.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

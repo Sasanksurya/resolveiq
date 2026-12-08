@@ -12,6 +12,7 @@ git-ignored, so only this list is committed. Links are to rbi.org.in.
 | 1 | Reserve Bank – Integrated Ombudsman Scheme, 2021 | CEPD.PRD.No.S873/13.01.001/2021-22 | 12 Nov 2021 | `rbi_integrated_ombudsman_scheme_2021.pdf` |
 | 2 | Harmonisation of Turn Around Time (TAT) and customer compensation for failed transactions using authorised Payment Systems | RBI/2019-20/67, DPSS.CO.PD No.629/02.01.014/2019-20 | 20 Sept 2019 | `rbi_tat_compensation_failed_txns_2019.pdf` |
 | 3 | Customer Protection – Limiting Liability of Customers in Unauthorised Electronic Banking Transactions | RBI/2017-18/15, DBR.No.Leg.BC.78/09.07.005/2017-18 | 6 July 2017 | `rbi_customer_liability_unauthorised_txns_2017.pdf` |
+| 4 | Reserve Bank – Integrated Ombudsman Scheme, 2026 | not recorded (in force 1 July 2026) | 2026 | `rbi_integrated_ombudsman_scheme_2026.pdf` |
 
 > **Clause text for retrieval (Stage 4):** `config/rbi_clauses.yaml` holds short
 > extracts. Docs 2 and 3 are verbatim from their HTML notification pages
@@ -19,7 +20,24 @@ git-ignored, so only this list is committed. Links are to rbi.org.in.
 > those entries are paraphrases marked `verbatim: false`. Replace them with PDF
 > text once the PDFs are downloaded.
 
+## 4. Integrated Ombudsman Scheme, 2026
+
+- FAQ page: <https://www.rbi.org.in/commonman/english/scripts/FAQs.aspx?Id=3407>
+- Scheme PDF: <https://rbidocs.rbi.org.in/rdocs/content/pdfs/SCHEME16012026_A.pdf> (open in a browser; CAPTCHA)
+- PDF status: downloaded. SHA-256: `f119574982a073819d2286c3d016ef10e1fbeebed8e23864e40e885d950901b6`
+- **What we use it for:** the escalation route for complaints received from
+  1 July 2026. It repealed the 2021 scheme (clause 20). The customer may go to
+  the Ombudsman if unhappy with the reply, or with no reply after 30 days (or a
+  longer time set by RBI, NPCI or card network rules), within the next 90 days
+  (clause 10). Clauses 9, 10(1)(e)-(g) and 20 are quoted in `config/rbi_clauses.yaml`.
+- **Which scheme a case gets:** `retrieve.py` uses the date the bank received
+  the complaint (India time): before 1 July 2026, the 2021 scheme. Note that
+  clause 20(2) itself speaks of complaints received under the 2021 scheme, that
+  is, by the Ombudsman. Using the bank's date is this project's choice.
+
 ## 1. Integrated Ombudsman Scheme, 2021
+
+> Repealed from 1 July 2026. Kept for complaints received before that date.
 
 - Notification page: <https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=12192&Mode=0>
 - Scheme PDF: <https://rbidocs.rbi.org.in/rdocs/content/pdfs/RBIOS2021_121121.pdf>
