@@ -10,6 +10,8 @@ to a human with no draft.
 from __future__ import annotations
 
 import json
+import logging
+from collections import Counter
 from datetime import date
 from typing import Literal
 
@@ -18,10 +20,16 @@ from pydantic import BaseModel, Field
 from riq_pipeline import guardrails, money
 from riq_pipeline.guardrails import DraftFacts
 from riq_pipeline.llm import LLMFailed, StructuredLLM
+from riq_pipeline.metrics import counter
 from riq_pipeline.prompts import load as load_prompt
 from riq_pipeline.redact import RedactedText
 from riq_pipeline.retrieve import Retrieval, RetrievedClause
 from riq_pipeline.schemas import VerifiedFacts
+
+log = logging.getLogger(__name__)
+CITATIONS_NORMALISED = counter("riq_draft_citations_normalised_total",
+                               'A draft cited "document, paragraph" and code replaced it with the clause id',
+                               ["clause_id"])
 
 
 class Draft(BaseModel):
@@ -39,6 +47,7 @@ class DraftResult(BaseModel):
     prompt: str | None = None              # e.g. "draft_reply@v1": which prompt version wrote it
     usage: dict | None = None              # tokens of the accepted answer {"in": .., "out": .., "estimated": ..}
     attempts: int = 0
+    citations_normalised: int = 0          # "document, paragraph" citations replaced by the clause id
     guardrail_errors: list[str] = Field(default_factory=list)
     reasons: list[str] = Field(default_factory=list)
 
@@ -84,6 +93,26 @@ def context(verified: VerifiedFacts, facts: DraftFacts, clauses: list[RetrievedC
             f"\n\nCLAUSES:\n{json.dumps(clause_view, indent=1, ensure_ascii=False)}")
 
 
+def normalise_citations(citations: list[str], clauses: list[RetrievedClause]) -> tuple[list[str], list[str]]:
+    """Replace a citation that is exactly "document, paragraph" of ONE retrieved clause with its id.
+
+    Anything else is left alone, so the guardrail still rejects it.
+    Returns the citations and the ids that were substituted.
+    """
+    labels = Counter(f"{c.doc_title}, {c.para}" for c in clauses)
+    ids = {f"{c.doc_title}, {c.para}": c.id for c in clauses if labels[f"{c.doc_title}, {c.para}"] == 1}
+    replaced = [ids[c] for c in citations if c in ids]
+    if not replaced:
+        return citations, []
+    return list(dict.fromkeys(ids.get(c, c) for c in citations)), replaced
+
+
+def _record_normalised(replaced: list[str], attempt: int) -> None:
+    for clause_id in replaced:
+        log.info(json.dumps({"event": "citation_normalised", "clause_id": clause_id, "attempt": attempt}))
+        CITATIONS_NORMALISED.inc(clause_id=clause_id)
+
+
 def draft_reply(verified: VerifiedFacts, retrieval: Retrieval, complaint: RedactedText,
                 llm: StructuredLLM) -> DraftResult:
     if not verified.verified:
@@ -92,6 +121,7 @@ def draft_reply(verified: VerifiedFacts, retrieval: Retrieval, complaint: Redact
     clauses = retrieval.clauses + ([retrieval.escalation] if retrieval.escalation else [])
     base_context = context(verified, facts, clauses)
     errors: list[str] = []
+    normalised = 0
     for attempt in (1, 2):
         extra = ("" if attempt == 1 else "\n\nYOUR PREVIOUS DRAFT FAILED THESE CHECKS; fix all of them:\n- "
                  + "\n- ".join(errors))
@@ -99,12 +129,18 @@ def draft_reply(verified: VerifiedFacts, retrieval: Retrieval, complaint: Redact
             draft = llm.ask(SYSTEM, complaint, Draft, base_context + extra)
         except LLMFailed as exc:  # ManualReplyNeeded from a chain, or one model failing
             return DraftResult(status="needs_human", facts=facts, attempts=attempt, prompt=DRAFT_PROMPT.tag,
-                               reasons=[f"needs manual reply: {exc}"])
+                               citations_normalised=normalised, reasons=[f"needs manual reply: {exc}"])
+        citations, replaced = normalise_citations(draft.citations, clauses)
+        _record_normalised(replaced, attempt)
+        normalised += len(replaced)
+        draft = draft.model_copy(update={"citations": citations})
         errors = guardrails.check([draft.body, *draft.resolution_steps], draft.citations, draft.deadline,
                                   facts, retrieval.ids, [c.text for c in clauses])
         if not errors:
             return DraftResult(status="drafted", draft=draft, facts=facts, attempts=attempt,
+                               citations_normalised=normalised,
                                model=getattr(llm, "last_model", None) or getattr(llm, "name", None),
                                prompt=DRAFT_PROMPT.tag, usage=getattr(llm, "last_usage", None))
     return DraftResult(status="needs_human", facts=facts, attempts=2, guardrail_errors=errors, prompt=DRAFT_PROMPT.tag,
+                       citations_normalised=normalised,
                        reasons=["draft failed guardrails twice"])

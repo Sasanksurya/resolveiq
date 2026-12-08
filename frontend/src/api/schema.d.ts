@@ -676,6 +676,11 @@ export interface components {
              * @default 0
              */
             attempts: number;
+            /**
+             * Citations Normalised
+             * @default 0
+             */
+            citations_normalised: number;
             draft?: components["schemas"]["Draft"] | null;
             facts?: components["schemas"]["DraftFacts"] | null;
             /** Guardrail Errors */

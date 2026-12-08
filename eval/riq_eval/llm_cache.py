@@ -18,7 +18,9 @@ Modes:
           model is used (no fallback), so every cached answer comes from the
           production model; a per-minute rate limit waits (Groq's "try again
           in Ns") and asks the same model again, up to 4 times; a daily-limit
-          error stops the whole run (DailyLimit) so it can resume tomorrow
+          error stops the whole run (DailyLimit) so it can resume tomorrow.
+          Drafts and judge calls do their own retries in riq_pipeline.llm and
+          are not retried again here
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel
-from riq_pipeline.llm import LLMFailed, StructuredLLM
+from riq_pipeline.llm import LLMFailed, RetriesExhausted, StructuredLLM
 from riq_pipeline.redact import RedactedText
 
 CACHE_PATH = Path(__file__).resolve().parents[1] / "cache" / "llm_answers.jsonl"
@@ -151,7 +153,7 @@ class CachedLLM:
                 if self.cache_failures and is_permanent_failure(exc):
                     self._store_failure(key, kind, prompt_hash(system, schema), str(exc))
                     raise RecordedFailure(str(exc)) from exc
-                if not is_minute_limit(exc) or attempt == MINUTE_LIMIT_RETRIES:
+                if isinstance(exc, RetriesExhausted) or not is_minute_limit(exc) or attempt == MINUTE_LIMIT_RETRIES:
                     raise
                 self.stats.minute_waits += 1
                 self.sleep(retry_after_s(exc))  # same model, just paced: the answer is still the main model's

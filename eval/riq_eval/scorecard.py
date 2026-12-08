@@ -363,6 +363,7 @@ def draft_metrics(cases: list[GoldenCase], outcomes: dict[str, Outcome], grades:
     drafted = [c for c in attempted if outcomes[c.id].state["draft"]["status"] == "drafted"]
     m: dict[str, Any] = {"drafts_attempted": len(attempted),
                          "draft_guardrail_pass": ratio(len(drafted), len(attempted))}
+    m["citations_normalised"] = sum(outcomes[c.id].state["draft"].get("citations_normalised", 0) for c in attempted)
     with_clause = [c for c in drafted if c.expected.clause_id]
     m["correct_rule_cited"] = ratio(sum(c.expected.clause_id in outcomes[c.id].state["draft"]["draft"]["citations"]
                                         for c in with_clause), len(with_clause))
@@ -394,7 +395,7 @@ LABELS = {
     "needs_human_rate": "Sent to a human (all cases)", "second_opinion_rate": "LLM second opinion asked",
     "pipeline_errors": "Pipeline errors", "latency_ms_p50": "Latency p50 (ms, no drafting)",
     "latency_ms_p95": "Latency p95 (ms, no drafting)",
-    "drafts_attempted": "Drafts attempted (llm_subset)", "draft_guardrail_pass": "Drafts passing guardrails",
+    "drafts_attempted": "Drafts attempted (llm_subset)", "citations_normalised": "Citations rewritten to a clause id", "draft_guardrail_pass": "Drafts passing guardrails",
     "correct_rule_cited": "Draft cites the expected clause", "drafts_graded": "Drafts graded by the judge",
     "judge_errors": "Judge errors (drafts with a rubric or faithfulness failure)",
     "faithfulness_graded": "Drafts with a faithfulness score", "judge_uses_only_given_facts": "Judge: uses only given facts (score/5)",
@@ -403,7 +404,7 @@ LABELS = {
     "judge_no_customer_blame": "Judge: no blame on the customer (score/5)",
     "judge_all_4_plus": "Judge: every criterion 4+", "faithfulness": "Faithfulness (RAGAS-style)",
 }
-DRAFT_KEYS = ("drafts_attempted", "draft_guardrail_pass", "correct_rule_cited", "drafts_graded", "judge_errors",
+DRAFT_KEYS = ("drafts_attempted", "draft_guardrail_pass", "citations_normalised", "correct_rule_cited", "drafts_graded", "judge_errors",
               "judge_uses_only_given_facts", "judge_cites_right_rule", "judge_clear_next_steps", "judge_tone",
               "judge_no_customer_blame", "judge_all_4_plus", "faithfulness", "faithfulness_graded")
 

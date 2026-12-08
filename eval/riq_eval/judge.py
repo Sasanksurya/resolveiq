@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import os
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 DEFAULT_JUDGE_MODEL = "openai/gpt-oss-20b"
 
@@ -65,10 +65,19 @@ class JudgeScore(BaseModel):
 CRITERIA = ("uses_only_given_facts", "cites_right_rule", "clear_next_steps", "tone", "no_customer_blame")
 
 
+EVIDENCE_MAX = 400
+
+
 class Claim(BaseModel):
     claim: str = Field(max_length=400)
     supported: bool
-    evidence: str = Field(default="", max_length=400)
+    evidence: str = Field(default="", max_length=EVIDENCE_MAX)
+
+    @field_validator("evidence", mode="before")
+    @classmethod
+    def _shorten(cls, value: object) -> object:
+        """A long quote must not void the whole check: evidence is not used in the score."""
+        return value[:EVIDENCE_MAX] if isinstance(value, str) else value
 
 
 class ClaimCheck(BaseModel):

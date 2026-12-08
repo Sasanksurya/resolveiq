@@ -5,7 +5,8 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from riq_pipeline.draft import Draft, draft_reply
+import pytest
+from riq_pipeline.draft import CITATIONS_NORMALISED, Draft, draft_reply
 from riq_pipeline.llm import ManualReplyNeeded
 from riq_pipeline.rbi_clauses import load_clauses
 from riq_pipeline.redact import redact
@@ -103,3 +104,45 @@ def test_prompt_injection_cannot_change_any_amount() -> None:
     # FACTS come from Verify, never from the text: the injected figures are only inside <complaint>.
     assert "5,00,000" not in llm.contexts[0] and "5,00,000" in llm.complaints[0]
     assert r.facts and r.facts.refund == Decimal("12000.00") and r.facts.compensation == Decimal("700.00")
+
+
+# ---------- "document, paragraph" citations ----------
+
+G115 = "Reserve Bank – Integrated Ombudsman Scheme, 2026, Clause 9"
+G120 = "Reserve Bank – Integrated Ombudsman Scheme, 2026, Clause 10(1)(e) to (g)"
+RETRIEVAL_2026 = RETRIEVAL.model_copy(update={
+    "clauses": [_retrieved("TAT2019-UPI-4A"), _retrieved("IOS2026-GROUND")],
+    "escalation": _retrieved("IOS2026-ESCALATION")})
+
+
+def _citing(*citations: str) -> Draft:
+    return GOOD.model_copy(update={"citations": list(citations)})
+
+
+@pytest.mark.parametrize(("label", "clause_id"), [(G115, "IOS2026-GROUND"), (G120, "IOS2026-ESCALATION")])
+def test_document_and_paragraph_citation_is_stored_as_the_clause_id(label, clause_id, caplog) -> None:
+    before = CITATIONS_NORMALISED.value(clause_id=clause_id)
+    with caplog.at_level("INFO", logger="riq_pipeline.draft"):
+        r = draft_reply(VERIFIED, RETRIEVAL_2026, TEXT, ScriptedLLM(_citing(label)))
+    assert r.status == "drafted" and r.attempts == 1
+    assert r.draft and r.draft.citations == [clause_id] and r.citations_normalised == 1
+    assert CITATIONS_NORMALISED.value(clause_id=clause_id) == before + 1
+    assert "citation_normalised" in caplog.text and clause_id in caplog.text
+
+
+def test_citing_a_clause_that_was_not_retrieved_still_fails() -> None:
+    other = _citing(G115)  # RETRIEVAL is the 2021 set: the 2026 clause was never retrieved
+    r = draft_reply(VERIFIED, RETRIEVAL, TEXT, ScriptedLLM(other, other))
+    assert r.status == "needs_human" and r.citations_normalised == 0
+    assert r.guardrail_errors == [f"citation '{G115}' was not retrieved"]
+
+
+def test_only_an_exact_match_is_normalised() -> None:
+    near = _citing(G115 + ".")
+    r = draft_reply(VERIFIED, RETRIEVAL_2026, TEXT, ScriptedLLM(near, near))
+    assert r.status == "needs_human" and r.citations_normalised == 0
+
+
+def test_id_and_label_for_the_same_clause_are_stored_once() -> None:
+    r = draft_reply(VERIFIED, RETRIEVAL_2026, TEXT, ScriptedLLM(_citing("IOS2026-GROUND", G115)))
+    assert r.draft and r.draft.citations == ["IOS2026-GROUND"]

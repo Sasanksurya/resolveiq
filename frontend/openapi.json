@@ -1171,6 +1171,11 @@
             "title": "Attempts",
             "type": "integer"
           },
+          "citations_normalised": {
+            "default": 0,
+            "title": "Citations Normalised",
+            "type": "integer"
+          },
           "draft": {
             "anyOf": [
               {

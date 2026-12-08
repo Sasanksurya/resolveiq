@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from pydantic import BaseModel
-from riq_pipeline.llm import DATA_RULE, GroqLLM, LLMFailed, wrap_complaint
+from riq_pipeline.llm import DATA_RULE, GroqLLM, LLMFailed, RetriesExhausted, wrap_complaint
 from riq_pipeline.redact import RedactedText
 
 
@@ -124,3 +124,74 @@ def test_ollama_is_off_unless_enabled(monkeypatch) -> None:
     assert [m.name for m in LLMChain.from_env().models] == ["qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
     monkeypatch.setenv("OLLAMA_ENABLED", "1")
     assert LLMChain.from_env().models[-1].name.startswith("ollama/")
+
+
+# ---------- provider-error retries (drafting and judge calls) ----------
+
+
+class Draft(BaseModel):  # the name is in RETRY_SCHEMAS
+    label: str
+
+
+class ProviderError(Exception):
+    def __init__(self, status_code: int, message: str, retry_after: str | None = None) -> None:
+        super().__init__(f"Error code: {status_code} - {message}")
+        self.status_code = status_code
+        self.response = SimpleNamespace(headers={"retry-after": retry_after} if retry_after else {})
+
+
+def _limited(retry_after: str | None = "7", message: str = "tokens per minute (TPM)") -> ProviderError:
+    return ProviderError(429, message, retry_after)
+
+
+BAD_JSON = ProviderError(400, "json_validate_failed")
+
+
+def _llm(*replies) -> tuple[GroqLLM, FakeGroq, list[float]]:
+    fake, waits = FakeGroq(*replies), []
+    llm = GroqLLM(fake)
+    llm.sleep = waits.append
+    return llm, fake, waits
+
+
+def test_rate_limit_waits_for_retry_after_then_succeeds() -> None:
+    llm, fake, waits = _llm(_limited("7"), _limited("12.5"), '{"label": "ok"}')
+    assert llm.ask("Draft.", TEXT, Draft).label == "ok"
+    assert waits == [7.0, 12.5] and len(fake.calls) == 3
+
+
+def test_rate_limit_without_a_header_backs_off() -> None:
+    llm, _, waits = _llm(_limited(None), _limited(None), '{"label": "ok"}')
+    llm.ask("Draft.", TEXT, Draft)
+    assert waits == [2.0, 4.0]
+
+
+def test_rate_limit_gives_up_after_three_tries() -> None:
+    llm, fake, waits = _llm(_limited(), _limited(), _limited(), '{"label": "never"}')
+    with pytest.raises(RetriesExhausted, match="429"):
+        llm.ask("Draft.", TEXT, Draft)
+    assert len(fake.calls) == 3 and len(waits) == 2
+
+
+@pytest.mark.parametrize("error", [_limited("3600"), _limited("5", "tokens per day (TPD)")])
+def test_rate_limit_not_worth_waiting_for_fails_at_once(error) -> None:
+    llm, fake, waits = _llm(error)
+    with pytest.raises(RetriesExhausted):
+        llm.ask("Draft.", TEXT, Draft)
+    assert len(fake.calls) == 1 and waits == []
+
+
+def test_json_validate_failed_is_retried_once() -> None:
+    llm, fake, _ = _llm(BAD_JSON, '{"label": "ok"}')
+    assert llm.ask("Draft.", TEXT, Draft).label == "ok" and len(fake.calls) == 2
+    llm, fake, _ = _llm(BAD_JSON, BAD_JSON, '{"label": "never"}')
+    with pytest.raises(RetriesExhausted, match="json_validate_failed"):
+        llm.ask("Draft.", TEXT, Draft)
+    assert len(fake.calls) == 2
+
+
+def test_other_calls_keep_the_single_immediate_retry() -> None:
+    llm, fake, waits = _llm(_limited(), _limited())
+    with pytest.raises(LLMFailed):
+        llm.ask("Classify.", TEXT, Answer)
+    assert len(fake.calls) == 2 and waits == []
