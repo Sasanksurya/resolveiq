@@ -1,6 +1,8 @@
 # Fills the empty cluster database: seed the mock bank, migrate the riq schema (app role,
 # LangGraph checkpoint tables), then index the RBI clauses through ml-service.
 # Every step is safe to re-run. `helm install --wait --wait-for-jobs` waits for it.
+# It also mounts the backup claim (read only, unused). A volume of kind's storage class binds
+# only once a pod uses it, `--wait` waits for every claim, and the CronJob first runs at 02:00.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -48,3 +50,10 @@ spec:
           env: *adminEnv
           {{- include "riq.containerSecurity" . | nindent 10 }}
           resources: {{- toYaml .Values.bootstrap.resources | nindent 12 }}
+          {{- if .Values.backup.enabled }}
+          volumeMounts:
+            - {name: backups, mountPath: /backups, readOnly: true}
+      volumes:
+        - name: backups
+          persistentVolumeClaim: {claimName: postgres-backups}
+          {{- end }}
