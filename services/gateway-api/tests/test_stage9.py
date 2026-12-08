@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 
 from app.alert_webhook import make_route, render
 from app.notify import Alerter
@@ -107,9 +108,16 @@ def test_worker_log_lines_carry_the_case_id(db, test_db, caplog) -> None:
 
 
 def test_helm_chart_carries_the_same_backup_script_as_compose() -> None:
-    from pathlib import Path
-
     repo = Path(__file__).resolve().parents[3]
     chart_copy = repo / "deploy" / "helm" / "resolveiq" / "files" / "pg_backup.sh"
     original = repo / "scripts" / "backup" / "pg_backup.sh"
     assert chart_copy.read_text() == original.read_text(), "cp scripts/backup/pg_backup.sh deploy/helm/resolveiq/files/"
+
+
+def test_helm_install_gives_the_backup_claim_a_pod_so_it_can_bind() -> None:
+    # kind binds a volume only once a pod uses it, and `helm --wait` waits for every claim.
+    # The CronJob first runs at 02:00, so the bootstrap Job has to mount the claim too.
+    templates = Path(__file__).resolve().parents[3] / "deploy" / "helm" / "resolveiq" / "templates"
+    job = (templates / "bootstrap-job.yaml").read_text()
+    assert "claimName: postgres-backups" in job
+    assert "if .Values.backup.enabled" in job, "no claim exists when backups are off"

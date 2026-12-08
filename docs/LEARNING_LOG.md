@@ -774,3 +774,9 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **`components/Hero.tsx`, `Decision.tsx`, `Assistant.tsx`:** the case header with the gold total, the officer's actions, the assistant panel.
 - **`pages/CasePrint.tsx`, `Dashboard.tsx`, `Escalations.tsx`, `Mis.tsx`, `Quality.tsx`:** print record, overview, escalation board, MIS report (CSV and print), evaluation results.
 - **`frontend/src/test/signature.test.tsx`:** tests for formatting, result states, maker-checker, timeouts and the new pages.
+
+---
+
+## 2026-12-08 · Stage 7 fix: the backup claim never bound
+
+- **Helm `templates/bootstrap-job.yaml`:** now mounts the `postgres-backups` claim read only. kind's storage class is *WaitForFirstConsumer* (a volume is created only when a pod that uses it is scheduled), and the only user was the 02:00 CronJob, so the claim stayed `Pending` and `helm install --wait` timed out although every pod was healthy. *Key concept:* `--wait` waits for volume claims too, not just pods.

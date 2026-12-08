@@ -61,4 +61,6 @@ Run with `scripts/stage7_gate.sh` (full evidence: [stage-7-gate.md](stage-7-gate
 | 6 | `helm uninstall` leaves nothing behind | PASS |
 | 7 | RIQ-10002 unchanged | PASS |
 
+**Rerun 8 Dec 2026: PASS, 7/7** (install 85 s). The Stage 9 backup claim added on 30 Nov had broken check 1: only the 02:00 CronJob used it, so it stayed `Pending` and `helm install --wait` timed out. The bootstrap Job now mounts it too.
+
 Not built in Stage 7 (still open in the plan): the Python SDK and the shadow-mode flag. The OpenAPI spec is the gateway's generated `/openapi.json`.

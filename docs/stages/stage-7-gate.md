@@ -1,13 +1,15 @@
 # Stage 7 gate result
 
-Run: 07 Dec 2026 23:07 (laptop clock, UTC), `scripts/stage7_gate.sh` on kind (1 node). LLM mocked (no Groq), NOTIFY_MODE=console.
+Run: 08 Dec 2026 06:42 (laptop clock, UTC), `scripts/stage7_gate.sh` on kind (1 node). LLM mocked (no Groq), NOTIFY_MODE=console.
 
 | # | Check | Result | Evidence |
 |---|---|---|---|
-| 1 | helm install works from scratch | FAIL | 'helm --kube-context kind-resolveiq install riq deploy/helm/resolveiq -n resolveiq --wait --wait-for-jobs --timeout 12m' failed (1): Error: INSTALLATION FAILED: context deadline exceeded
- |
+| 1 | helm install works from scratch | PASS | empty namespace → deployed in 85 s (bootstrap Job: seed, migrate, index RBI) |
 | 2 | all pods healthy | PASS | 8 running + ready, bootstrap Job completed, 3 restarts |
-| 3 | helm uninstall cleans up | PASS | no pods, services, jobs, HPA or ingress left; only the backup claim postgres-backups kept (by design); namespace + Secret then deleted |
-| 4 | RIQ-10002 unchanged | PASS | md5 of the case row + audit rows identical |
+| 3 | one complaint end to end through ingress | PASS | RIQ-10001: ingress → frontend → gateway → queue → worker (mock LLM, real ml-service, bank, RBI retrieval) → awaiting_approval (cites TAT2019-UPI-4A, TAT2019-POS-2B, TAT2019-IMPS-3A, IOS2021-ESCALATION) → maker → checker approved → customer email (console) + 3 status messages + signed webhook accepted by mock bank |
+| 4 | kill a pod → it self-heals | PASS | (a) worker SIGKILLed while holding job(s) for RIQ-10004; container restarted by Kubernetes (2 restart(s)); the orphan was reclaimed after its lease and acknowledged 68 s later, case finished exactly once. (b) worker pod deleted → Deployment created pipeline-worker-77dd59495b-7gsmk (Ready). All 40 backlog cases finished |
+| 5 | HPA scales the worker under load | PASS | 30 complaints in 26 s → worker replicas 1 → 2 (CPU 110 % of request) |
+| 6 | helm uninstall cleans up | PASS | no pods, services, jobs, HPA or ingress left; only the backup claim postgres-backups kept (by design); namespace + Secret then deleted |
+| 7 | RIQ-10002 unchanged | PASS | md5 of the case row + audit rows identical |
 
-**Gate: FAIL** (3/4). RIQ-10002 fingerprint before `7bf031f8f547e76ccb1b9d8b…`, after `7bf031f8f547e76ccb1b9d8b…`.
+**Gate: PASS** (7/7). RIQ-10002 fingerprint before `7bf031f8f547e76ccb1b9d8b…`, after `7bf031f8f547e76ccb1b9d8b…`.
