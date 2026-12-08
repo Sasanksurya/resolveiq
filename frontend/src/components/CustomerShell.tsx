@@ -11,6 +11,7 @@ export function CustomerShell() {
           <span className="mr-auto font-serif text-2xl">ResolveIQ <span className="text-sm text-dim">help centre</span></span>
           <NavLink to="/file" className={link}>File a complaint</NavLink>
           <NavLink to="/my" className={link}>My complaints</NavLink>
+          <NavLink to="/helper" className={link}>Complaint helper</NavLink>
           <NavLink to="/cases" className="text-xs text-dim underline">Staff console</NavLink>
         </nav>
       </header>
