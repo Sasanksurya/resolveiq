@@ -10,6 +10,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 from psycopg.conninfo import make_conninfo
 
+from app import demo
+
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
 
 
@@ -50,6 +52,8 @@ class Settings:
     rate_complaints: str = "30/minute"
     rate_login: str = "5/minute"
     redis_url: str | None = field(default=None, repr=False)  # set: complaints go through the Redis queue
+    demo_mode: bool = False  # public laptop demo: no /docs, made-up customer contacts (app/demo.py)
+    demo_daily_cap: int = 0  # new cases + assistant questions per IST day; 0 = no cap
 
 
 def app_role() -> tuple[str, str]:
@@ -91,4 +95,5 @@ def get_settings() -> Settings:
         rate_complaints=os.environ.get("RATE_LIMIT_COMPLAINTS") or "30/minute",
         rate_login=os.environ.get("RATE_LIMIT_LOGIN") or "5/minute",
         redis_url=os.environ.get("REDIS_URL", "").strip() or None,
+        demo_mode=demo.demo_mode(), demo_daily_cap=demo.daily_cap(),
     )

@@ -34,6 +34,7 @@ def main() -> None:
 
     from app.config import database_url, load_repo_env
     from app.db import CaseRepo, make_pool
+    from app.demo import demo_contact, demo_mode
 
     setup_logging("notification-service")
     load_repo_env()
@@ -42,7 +43,8 @@ def main() -> None:
     notifier = Notifier.from_env()
     contacts = RetryingBank(BankClient.from_env())
     alerter = Alerter(notifier, alert_address())
-    sender = OutboxSender(CaseRepo(pool), notifier, contacts.get_contact, alerter)
+    contact_of = demo_contact if demo_mode() else contacts.get_contact  # demo: never use a real contact
+    sender = OutboxSender(CaseRepo(pool), notifier, contact_of, alerter)
     metrics_server = start_metrics("9102", {"/alerts": make_route(alerter)})
     interval = float(os.environ.get("NOTIFIER_POLL_S") or 2.0)
 

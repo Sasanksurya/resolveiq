@@ -6,7 +6,7 @@ Console side (JWT):      GET /v1/cases, GET /v1/cases/{id},
                          POST /v1/auth/login
                          POST /v1/cases/{id}/check (manager) | assistant
                          GET /v1/dashboard, /v1/reports/mis, /v1/quality
-Ops:                     GET /health, GET /metrics (Prometheus), OpenAPI at /docs
+Ops:                     GET /health, GET /metrics (Prometheus), OpenAPI at /docs (off when DEMO_MODE=1)
 
 Every response for a case carries X-Correlation-ID (the case id); log lines carry it too.
 
@@ -39,6 +39,7 @@ from app import assistant, auth, reports, workflow
 from app.auth import User, require_bank_client, require_user
 from app.config import Settings, get_settings
 from app.db import CaseRepo, make_checkpointer_pool, make_pool
+from app.demo import DailyCap, DailyCapReached
 from app.models import (
     AssistantIn,
     CaseDetail,
@@ -118,13 +119,24 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
             cp_pool.close()
             pool.close()
 
-    app = FastAPI(title="ResolveIQ Gateway", version="0.1.0", lifespan=lifespan,
+    public = {"docs_url": None, "redoc_url": None, "openapi_url": None} if settings.demo_mode else {}
+    app = FastAPI(title="ResolveIQ Gateway", version="0.1.0", lifespan=lifespan, **public,
                   description="Complaint intake for banks, and the analyst case API. Simulated data only.")
     app.state.settings = settings
     app.state.queue = None
     app.state.limiter = limiter
+    app.state.daily_cap = DailyCap(settings.demo_daily_cap, lambda start: app.state.repo.demo_usage_since(start))
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
     instrument(app, "gateway-api")  # GET /metrics, request metrics, X-Correlation-ID
+
+    def take_demo_slot() -> None:
+        """DEMO_DAILY_CASE_CAP: one slot per new case and per assistant question; 429 when none are left."""
+        try:
+            app.state.daily_cap.take()
+        except DailyCapReached as exc:
+            log.warning("demo cap: %s", exc)
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                                "The demo has reached today's limit. Please try again tomorrow.") from exc
 
     def repo_of(request: Request) -> CaseRepo:
         return request.app.state.repo
@@ -151,6 +163,7 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
         seen = repo.find_idempotent(client, idempotency_key)
         if seen:
             return _replay(repo, seen, digest)
+        take_demo_slot()  # after the replay check: a repeated request creates nothing, so it costs nothing
         redacted = redact(body.text)
         facts = extract_facts(body.text)  # raw text: ids are hashed, never stored as values
         case_id, created = repo.create_case(client, idempotency_key, digest, body.customer_id, body.txn_ref,
@@ -283,6 +296,7 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
                       user: Annotated[User, Depends(require_user)]) -> assistant.Reply:
         repo = repo_of(request)
         case = _case_or_404(repo, case_id)
+        take_demo_slot()
         reply = assistant.answer(case, payload.question, pipeline_of(request).llm)
         repo.note(case_id, user.username, "assistant_asked",
                   {"question": redact(payload.question).text, "refused": reply.refused, "by": reply.by})
