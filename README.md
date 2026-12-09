@@ -194,7 +194,7 @@ All gates run locally on a laptop (kind for Kubernetes); nothing is deployed pub
 | 7 | Kubernetes (kind + Helm, HPA, self-healing) | Done, PASS 7/7 | [stage-7-gate.md](docs/stages/stage-7-gate.md) |
 | 8 | LLMOps (prompt versions, quality tracking, promotion gate) | Done, PASS 11/11 | [stage-8-gate.md](docs/stages/stage-8-gate.md) |
 | 9 | Monitoring, alerts, backup and restore | Done, PASS 9/9 | [stage-9-gate.md](docs/stages/stage-9-gate.md) |
-| – | Public deployment | Pending | |
+| – | Public deployment | Laptop demo via Cloudflare quick tunnel ([Live demo](#live-demo-on-your-laptop)); no cloud host | |
 
 The gate LLM calls are mocked (no Groq) in Stages 6–9, so those gates test the plumbing, not draft quality. Draft quality is what Stage 5 will measure.
 
@@ -212,6 +212,21 @@ The gate LLM calls are mocked (no Groq) in Stages 6–9, so those gates test the
 | Cosine only, held-out 50/50 split (A→B / B→A) | 93 / 93 | 0.818 / 1.000 | 0.540 / 0.143 |
 
 The "all 200" rows pick and measure the threshold on the same pairs, so they are optimistic. The held-out rows choose the threshold on one half and measure on the other (14 "unsure" pairs are left out). Facts come from the raw text at intake; identifiers are stored only as HMAC hashes. Still missed: minimum-balance charges retold in other words (no identifier to match). See [eval/dedup/tune_report.md](eval/dedup/tune_report.md).
+
+## Live demo (on your laptop)
+
+A free public demo with no cloud host: the stack runs on your machine and a [Cloudflare quick tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/) (cloudflared from its Docker image, no account) gives it a temporary `https://....trycloudflare.com` address. The stack must already be set up (one-time setup under Stage 4).
+
+```bash
+scripts/demo_up.sh      # builds the frontend, starts the stack and the tunnel, prints the public URL
+scripts/demo_down.sh    # stops the tunnel and the demo frontend (nothing else)
+```
+
+- **One port is public.** The tunnel points at the nginx frontend, which serves the React app and proxies `/v1/` to the gateway. nginx adds the bank API key on the server, so it never reaches a browser. The gateway, database and mock bank stay on `127.0.0.1`. The URL changes each time you start it, and it only works while your laptop is on.
+- **Nothing is sent.** `NOTIFY_MODE=console`, no SMTP variables reach the worker, and customer contacts are made up (`customerN@example.invalid`). The complaint form carries a "Demo - don't enter real data" banner.
+- **Capped.** `DEMO_DAILY_CASE_CAP` (default 50) limits new cases plus case-assistant questions per day (India time); past it the API answers 429. The count survives restarts. `/docs` is off.
+- **Staff console.** `/login` is reachable through the tunnel too. Only people you give the analyst password to can get in; don't put it in the README.
+- After `demo_down.sh`, the gateway and worker keep their demo settings until you run `docker compose up -d`.
 
 ## How to run
 
