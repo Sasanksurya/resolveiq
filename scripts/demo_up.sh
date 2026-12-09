@@ -15,6 +15,13 @@ compose() { docker compose -f docker-compose.yml -f docker-compose.demo.yml --pr
 command -v docker >/dev/null || { echo "docker is not installed or not on PATH" >&2; exit 1; }
 [ -f .env ] || { echo ".env is missing: copy .env.example to .env and fill it in first" >&2; exit 1; }
 
+# A database made before a later release lacks new columns, and the console then answers 500
+# ("column ... does not exist"). app.migrate is idempotent (ADD COLUMN IF NOT EXISTS), so run it every time.
+command -v uv >/dev/null || { echo "uv is required (it runs app.migrate); see CLAUDE.md" >&2; exit 1; }
+echo "Starting the database and bringing its schema up to date..."
+compose up -d --wait db
+(cd services/gateway-api && uv run python -m app.migrate)
+
 echo "Starting the stack (demo profile)..."
 compose up -d --build
 

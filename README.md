@@ -218,7 +218,7 @@ The "all 200" rows pick and measure the threshold on the same pairs, so they are
 A free public demo with no cloud host: the stack runs on your machine and a [Cloudflare quick tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/) (cloudflared from its Docker image, no account) gives it a temporary `https://....trycloudflare.com` address. The stack must already be set up (one-time setup under Stage 4).
 
 ```bash
-scripts/demo_up.sh      # builds the frontend, starts the stack and the tunnel, prints the public URL
+scripts/demo_up.sh      # migrates the database, builds the frontend, starts the stack and the tunnel, prints the public URL
 scripts/demo_down.sh    # stops the tunnel and the demo frontend, then puts gateway and worker back on normal settings
 ```
 

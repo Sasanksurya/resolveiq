@@ -143,3 +143,31 @@ def test_no_cap_outside_demo_mode(db, test_db) -> None:
     with make_client(test_db) as client:
         for i in range(4):
             assert file(client, key=f"idem-key-000{i}", text=UPI_TEXT + f" n{i}").status_code == 202
+
+
+# ---------- a database from before the later columns ----------
+
+OLD_COLUMNS = ("escalation_level", "maker", "maker_action", "proposed_reply", "pending_from")
+
+
+def test_migrate_upgrades_a_database_missing_the_newer_case_columns(db, test_db, monkeypatch) -> None:
+    """The demo's Queue page returned 500 ("column escalation_level does not exist") on a database
+    created before Stage 4's maker-checker. app.migrate must add the columns, and demo_up.sh runs it."""
+    from app.migrate import migrate
+
+    from tests.conftest import TEST_ROLE, TEST_ROLE_PW
+
+    monkeypatch.setenv("RIQ_APP_DB_USER", TEST_ROLE)
+    monkeypatch.setenv("RIQ_APP_DB_PASSWORD", TEST_ROLE_PW)
+    db.execute("ALTER TABLE riq.cases " + ", ".join(f"DROP COLUMN {c}" for c in OLD_COLUMNS))
+    try:
+        with make_client(test_db, demo_mode=True) as client:
+            with pytest.raises(Exception, match="escalation_level"):  # the 500 the demo showed
+                client.get("/v1/cases", headers=login(client))
+        migrate(test_db)
+    finally:
+        migrate(test_db)  # never leave the shared test database without the columns
+    with make_client(test_db, demo_mode=True) as client:
+        headers = login(client)
+        assert client.get("/v1/cases", headers=headers).status_code == 200
+        assert client.get("/v1/dashboard", headers=headers).status_code == 200
