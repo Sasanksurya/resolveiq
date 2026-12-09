@@ -52,6 +52,9 @@ export function FileComplaint() {
   return (
     <div className="mx-auto max-w-xl">
       <h1 className="font-serif text-3xl">File a complaint</h1>
+      <p role="note" className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">
+        Demo - don&apos;t enter real data. Everything here is simulated and can be seen by other visitors.
+      </p>
       <p className="mb-4 text-sm text-muted">Tell us what went wrong. Never share your PIN, OTP or password. Demo: customer 201.</p>
       <form onSubmit={submit} className="card space-y-4 !p-6">
         <div className="grid grid-cols-2 gap-4">
@@ -70,7 +73,9 @@ export function FileComplaint() {
         </label>
         {error && (
           <p role="alert" className="text-sm text-rose-700">
-            {error.status === 409 ? "This complaint was already sent with different details." : `Could not send (${error.status}).`}
+            {error.status === 409 ? "This complaint was already sent with different details."
+              : error.status === 429 ? "The demo has reached its limit for now. Please try again later."
+              : `Could not send (${error.status}).`}
           </p>
         )}
         <button className="btn-dark" disabled={file.isPending}>
