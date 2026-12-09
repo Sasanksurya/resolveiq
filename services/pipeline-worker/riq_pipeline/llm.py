@@ -51,6 +51,11 @@ DEFAULT_TIMEOUT_S = 10.0
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_MODEL = "qwen2.5:3b"
 RETRY_SCHEMAS = frozenset({"Draft", "JudgeScore", "ClaimCheck"})  # drafting and the eval judge
+# Extra request parameters per model family (matched by name prefix). gpt-oss spends hidden reasoning
+# tokens out of the same completion budget, and Groq rejects the call with json_validate_failed when
+# that runs out before any JSON is written, so it gets an explicit, generous cap. Not part of the eval
+# cache key: changing it never invalidates cached answers. reasoning_effort is deliberately not set.
+MODEL_PARAMS: dict[str, dict[str, Any]] = {"openai/gpt-oss": {"max_completion_tokens": 8192}}
 RATE_LIMIT_TRIES = 3
 MAX_RETRY_WAIT_S = 30.0  # keeps two waits per model well inside the worker's job lease
 LLM_RETRIES = counter("riq_llm_retries_total", "An LLM call was retried after a provider error", ["model", "reason"])
@@ -72,6 +77,25 @@ class ManualReplyNeeded(LLMFailed):
 
 class RetriesExhausted(LLMFailed):
     """The provider-error retries are used up: callers must not retry this call again."""
+
+
+def model_params(model: str) -> dict[str, Any]:
+    """Request parameters that apply to this model (a copy), or {} for models without any."""
+    for prefix, params in MODEL_PARAMS.items():
+        if model.startswith(prefix):
+            return dict(params)
+    return {}
+
+
+def error_detail(error: Exception) -> dict[str, Any]:
+    """What a provider error says about the failure: status, code and the start of failed_generation."""
+    body = getattr(error, "body", None)
+    if isinstance(body, dict) and isinstance(body.get("error"), dict):
+        body = body["error"]
+    body = body if isinstance(body, dict) else {}
+    detail = {"status": getattr(error, "status_code", None), "code": body.get("code"),
+              "failed_generation": str(body["failed_generation"])[:200] if "failed_generation" in body else None}
+    return {k: v for k, v in detail.items() if v is not None}
 
 
 def is_rate_limit(error: Exception) -> bool:
@@ -128,13 +152,20 @@ def estimate_tokens(text: str) -> int:
 
 
 def _log_attempt(model: str, attempt: int, outcome: str, started: float, detail: str = "",
-                 system: str = "", usage: dict | None = None) -> None:
-    """One structured line per LLM attempt: prompt version, model, tokens, latency, outcome."""
+                 system: str = "", usage: dict | None = None, finish_reason: str | None = None,
+                 error: dict | None = None) -> None:
+    """One structured line per LLM attempt: prompt version, model, tokens, latency, outcome.
+
+    finish_reason and usage are logged whenever the provider sent a reply; a rejected call has no reply,
+    so its provider error (status, code, start of failed_generation) is logged instead. Failed attempts
+    log at WARNING so they show up with default logging."""
     event = {"event": "llm_call", "model": model, **prompt_meta(system), "attempt": attempt, "outcome": outcome,
              "latency_ms": round((time.monotonic() - started) * 1000),
              "tokens_in": (usage or {}).get("in"), "tokens_out": (usage or {}).get("out"),
-             "tokens_estimated": (usage or {}).get("estimated", False), "detail": detail[:300]}
-    log.info(json.dumps(event))
+             "tokens_reasoning": (usage or {}).get("reasoning"),
+             "tokens_estimated": (usage or {}).get("estimated", False), "finish_reason": finish_reason,
+             "error": error or None, "detail": detail[:300]}
+    log.log(logging.INFO if outcome == "ok" else logging.WARNING, json.dumps(event))
     _record_metrics(event)
     from riq_pipeline.tracing import record_llm_call  # optional Langfuse export (off by default)
 
@@ -153,6 +184,7 @@ class _JsonModel:
 
     name = "base"
     last_usage: dict | None = None  # tokens of the last completion: {"in", "out", "estimated"}
+    last_finish_reason: str | None = None  # why the last completion stopped ("stop", "length", ...)
     sleep = staticmethod(time.sleep)
 
     def _complete_with_retries(self, messages: list[dict]) -> str:
@@ -174,7 +206,8 @@ class _JsonModel:
                     reason, wait = "json_validate_failed", 0.0
                 else:
                     raise
-                log.warning(json.dumps({"event": "llm_retry", "model": self.name, "reason": reason, "wait_s": wait}))
+                log.warning(json.dumps({"event": "llm_retry", "model": self.name, "reason": reason, "wait_s": wait,
+                                        "error": error_detail(exc) or None}))
                 LLM_RETRIES.inc(model=self.name, reason=reason)
                 self.sleep(wait)
 
@@ -185,15 +218,16 @@ class _JsonModel:
         complete = self._complete_with_retries if schema.__name__ in RETRY_SCHEMAS else self._complete
         for attempt in (1, 2):
             started = time.monotonic()
-            self.last_usage = None
+            self.last_usage = self.last_finish_reason = None
             try:
                 raw = complete(messages)
             except RetriesExhausted as exc:
-                _log_attempt(self.name, attempt, "call_failed", started, str(exc), system)
+                _log_attempt(self.name, attempt, "call_failed", started, str(exc), system,
+                             error=error_detail(exc.__cause__ or exc))
                 raise
             except Exception as exc:  # timeout, rate limit, network: one retry, then give up
                 last_error = f"call failed: {type(exc).__name__}: {exc}"
-                _log_attempt(self.name, attempt, "call_failed", started, last_error, system)
+                _log_attempt(self.name, attempt, "call_failed", started, last_error, system, error=error_detail(exc))
                 continue
             usage = self.last_usage or {"in": estimate_tokens("".join(m["content"] for m in messages)),
                                         "out": estimate_tokens(raw), "estimated": True}
@@ -202,13 +236,15 @@ class _JsonModel:
                 answer = schema.model_validate_json(raw)
             except ValidationError as exc:
                 last_error = f"invalid reply: {exc.errors(include_url=False)}"
-                _log_attempt(self.name, attempt, "invalid", started, last_error, system, usage)
+                _log_attempt(self.name, attempt, "invalid", started, last_error, system, usage,
+                             self.last_finish_reason)
                 messages = messages + [
                     {"role": "assistant", "content": raw},
                     {"role": "user", "content": f"That reply was invalid: {last_error}. "
                                                 "Reply again with JSON matching the schema."}]
                 continue
-            _log_attempt(self.name, attempt, "ok", started, system=system, usage=usage)
+            _log_attempt(self.name, attempt, "ok", started, system=system, usage=usage,
+                         finish_reason=self.last_finish_reason)
             return answer
         raise LLMFailed(f"{self.name}: {last_error}")
 
@@ -217,9 +253,10 @@ class _JsonModel:
 
 
 class GroqLLM(_JsonModel):
-    def __init__(self, client: ChatClient, model: str = DEFAULT_MODEL) -> None:
+    def __init__(self, client: ChatClient, model: str = DEFAULT_MODEL, extra: dict[str, Any] | None = None) -> None:
         self.client = client
         self.model = self.name = model
+        self.extra = model_params(model) | (extra or {})  # per-model defaults, then explicit overrides
 
     @classmethod
     def from_env(cls, model: str | None = None) -> GroqLLM:
@@ -227,10 +264,15 @@ class GroqLLM(_JsonModel):
 
     def _complete(self, messages: list[dict]) -> str:
         reply = self.client.chat.completions.create(
-            model=self.model, temperature=0, response_format={"type": "json_object"}, messages=messages)
+            model=self.model, temperature=0, response_format={"type": "json_object"}, messages=messages,
+            **self.extra)
+        self.last_finish_reason = getattr(reply.choices[0], "finish_reason", None)
         u = getattr(reply, "usage", None)
         if u is not None and getattr(u, "prompt_tokens", None) is not None:
             self.last_usage = {"in": u.prompt_tokens, "out": u.completion_tokens, "estimated": False}
+            reasoning = getattr(getattr(u, "completion_tokens_details", None), "reasoning_tokens", None)
+            if reasoning is not None:
+                self.last_usage["reasoning"] = reasoning  # part of "out" that was hidden reasoning
         return reply.choices[0].message.content or ""
 
 
