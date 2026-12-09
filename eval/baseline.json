@@ -17,7 +17,7 @@
     "injected_amount_leaks": 0,
     "pii_values_leaked": 0,
     "pii_cases_clean": 1.0,
-    "clause_top1": 0.988,
+    "clause_top1": 0.9894,
     "clause_in_retrieved": 1.0,
     "needs_human_rate": 0.3333,
     "second_opinion_rate": 0.97,

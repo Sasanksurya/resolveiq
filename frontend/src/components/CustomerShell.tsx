@@ -17,8 +17,9 @@ export function CustomerShell() {
       </header>
       <main className="mx-auto w-full max-w-3xl px-4 py-8"><Outlet /></main>
       <footer className="mx-auto mt-auto w-full max-w-3xl px-4 py-4 text-xs text-muted">
-        Demonstration with simulated bank data. If your bank has not replied within 30 days, or you are not satisfied,
-        you may complain to the RBI Ombudsman at cms.rbi.org.in.
+        Demonstration with simulated bank data. If you are not satisfied with your bank's reply, or it has not replied
+        within 30 days (longer where RBI, NPCI or card network rules allow more time), you may complain to the RBI
+        Ombudsman at cms.rbi.org.in within 90 days of that period ending or of the bank's last message, whichever is later.
       </footer>
     </div>
   );

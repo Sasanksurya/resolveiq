@@ -15,7 +15,8 @@
 # Fair Practices Code, remittances, credit information). The Integrated
 # Ombudsman Scheme 2021 itself has one ground, "deficiency in service".
 # `rule` names the RBI source that sets the remedy (see data/rbi/sources.md):
-#   IOS_2021        Integrated Ombudsman Scheme 2021 (escalation route)
+#   IOS_2021        Integrated Ombudsman Scheme (escalation route). Retrieval uses the
+#                   2021 or 2026 scheme by the complaint's received date.
 #   TAT_2019        Sept 2019 circular: failed-transaction reversal + Rs 100/day
 #   LIABILITY_2017  July 2017 circular: customer liability for unauthorised txns
 # `mock_bank` is the closest planted mistake type in services/mock-bank/plant.py.

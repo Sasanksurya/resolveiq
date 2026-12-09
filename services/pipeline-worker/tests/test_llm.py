@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from pydantic import BaseModel
-from riq_pipeline.llm import DATA_RULE, GroqLLM, LLMFailed, wrap_complaint
+from riq_pipeline.llm import DATA_RULE, GroqLLM, LLMFailed, RetriesExhausted, wrap_complaint
 from riq_pipeline.redact import RedactedText
 
 
@@ -18,13 +18,17 @@ class FakeGroq:
     def __init__(self, *replies) -> None:
         self.replies = list(replies)
         self.calls: list[list[dict]] = []
+        self.kwargs: list[dict] = []  # the other request parameters of each call
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
 
     def _create(self, *, messages, **kwargs):
         self.calls.append([dict(m) for m in messages])
+        self.kwargs.append(kwargs)
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
+        if isinstance(reply, SimpleNamespace):  # a full provider reply (finish_reason, usage)
+            return reply
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=reply))])
 
 
@@ -124,3 +128,169 @@ def test_ollama_is_off_unless_enabled(monkeypatch) -> None:
     assert [m.name for m in LLMChain.from_env().models] == ["qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
     monkeypatch.setenv("OLLAMA_ENABLED", "1")
     assert LLMChain.from_env().models[-1].name.startswith("ollama/")
+
+
+# ---------- provider-error retries (drafting and judge calls) ----------
+
+
+class Draft(BaseModel):  # the name is in RETRY_SCHEMAS
+    label: str
+
+
+class ProviderError(Exception):
+    def __init__(self, status_code: int, message: str, retry_after: str | None = None) -> None:
+        super().__init__(f"Error code: {status_code} - {message}")
+        self.status_code = status_code
+        self.response = SimpleNamespace(headers={"retry-after": retry_after} if retry_after else {})
+
+
+def _limited(retry_after: str | None = "7", message: str = "tokens per minute (TPM)") -> ProviderError:
+    return ProviderError(429, message, retry_after)
+
+
+BAD_JSON = ProviderError(400, "json_validate_failed")
+
+
+def _llm(*replies) -> tuple[GroqLLM, FakeGroq, list[float]]:
+    fake, waits = FakeGroq(*replies), []
+    llm = GroqLLM(fake)
+    llm.sleep = waits.append
+    return llm, fake, waits
+
+
+def test_rate_limit_waits_for_retry_after_then_succeeds() -> None:
+    llm, fake, waits = _llm(_limited("7"), _limited("12.5"), '{"label": "ok"}')
+    assert llm.ask("Draft.", TEXT, Draft).label == "ok"
+    assert waits == [7.0, 12.5] and len(fake.calls) == 3
+
+
+def test_rate_limit_without_a_header_backs_off() -> None:
+    llm, _, waits = _llm(_limited(None), _limited(None), '{"label": "ok"}')
+    llm.ask("Draft.", TEXT, Draft)
+    assert waits == [2.0, 4.0]
+
+
+def test_rate_limit_gives_up_after_three_tries() -> None:
+    llm, fake, waits = _llm(_limited(), _limited(), _limited(), '{"label": "never"}')
+    with pytest.raises(RetriesExhausted, match="429"):
+        llm.ask("Draft.", TEXT, Draft)
+    assert len(fake.calls) == 3 and len(waits) == 2
+
+
+@pytest.mark.parametrize("error", [_limited("3600"), _limited("5", "tokens per day (TPD)")])
+def test_rate_limit_not_worth_waiting_for_fails_at_once(error) -> None:
+    llm, fake, waits = _llm(error)
+    with pytest.raises(RetriesExhausted):
+        llm.ask("Draft.", TEXT, Draft)
+    assert len(fake.calls) == 1 and waits == []
+
+
+def test_json_validate_failed_is_retried_once() -> None:
+    llm, fake, _ = _llm(BAD_JSON, '{"label": "ok"}')
+    assert llm.ask("Draft.", TEXT, Draft).label == "ok" and len(fake.calls) == 2
+    llm, fake, _ = _llm(BAD_JSON, BAD_JSON, '{"label": "never"}')
+    with pytest.raises(RetriesExhausted, match="json_validate_failed"):
+        llm.ask("Draft.", TEXT, Draft)
+    assert len(fake.calls) == 2
+
+
+def test_other_calls_keep_the_single_immediate_retry() -> None:
+    llm, fake, waits = _llm(_limited(), _limited())
+    with pytest.raises(LLMFailed):
+        llm.ask("Classify.", TEXT, Answer)
+    assert len(fake.calls) == 2 and waits == []
+
+
+# ---------- per-model request parameters ----------
+
+
+def _sent(model: str, **kwargs) -> dict:
+    fake = FakeGroq('{"label": "x"}')
+    GroqLLM(fake, model, **kwargs).ask("Classify.", TEXT, Answer)
+    return fake.kwargs[0]
+
+
+def test_gpt_oss_gets_a_completion_cap_and_no_reasoning_effort() -> None:
+    sent = _sent("openai/gpt-oss-20b")
+    assert sent["max_completion_tokens"] == 8192 and "reasoning_effort" not in sent
+    assert _sent("openai/gpt-oss-120b")["max_completion_tokens"] == 8192
+
+
+def test_other_models_send_no_extra_parameters() -> None:
+    sent = _sent("qwen/qwen3.8-27b")
+    assert set(sent) == {"model", "temperature", "response_format"}
+
+
+def test_explicit_extra_overrides_the_model_default() -> None:
+    assert _sent("openai/gpt-oss-20b", extra={"max_completion_tokens": 100})["max_completion_tokens"] == 100
+    assert _sent("qwen/qwen3.8-27b", extra={"max_completion_tokens": 5})["max_completion_tokens"] == 5
+
+
+def test_the_fallback_model_in_the_chain_gets_its_parameters(monkeypatch) -> None:
+    import riq_pipeline.llm as llm_module
+
+    monkeypatch.setattr(llm_module, "_groq_client", lambda: FakeGroq())
+    monkeypatch.setattr(llm_module, "load_env", lambda: None)
+    monkeypatch.delenv("GROQ_MODEL", raising=False)
+    monkeypatch.delenv("GROQ_FALLBACK_MODEL", raising=False)
+    monkeypatch.delenv("OLLAMA_ENABLED", raising=False)
+    main, fallback = (m.inner.extra for m in LLMChain.from_env().models)
+    assert main == {} and fallback == {"max_completion_tokens": 8192}
+
+
+def test_model_params_returns_a_copy() -> None:
+    from riq_pipeline.llm import model_params
+
+    model_params("openai/gpt-oss-20b")["max_completion_tokens"] = 1
+    assert model_params("openai/gpt-oss-20b") == {"max_completion_tokens": 8192}
+
+
+# ---------- failed calls log finish_reason and usage ----------
+
+
+def _llm_call_lines(caplog) -> list[dict]:
+    import json
+
+    return [json.loads(r.getMessage()) for r in caplog.records if '"llm_call"' in r.getMessage()]
+
+
+def test_an_empty_reply_logs_finish_reason_and_token_usage(caplog) -> None:
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="riq_pipeline.llm")
+    cut_off = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=""), finish_reason="length")],
+        usage=SimpleNamespace(prompt_tokens=1200, completion_tokens=8192,
+                              completion_tokens_details=SimpleNamespace(reasoning_tokens=8192)))
+    with pytest.raises(LLMFailed, match="invalid reply"):
+        GroqLLM(FakeGroq(cut_off, cut_off), "openai/gpt-oss-20b").ask("Check.", TEXT, Answer)
+    first, second = _llm_call_lines(caplog)
+    assert first["outcome"] == "invalid" and second["attempt"] == 2
+    assert first["finish_reason"] == "length" and first["tokens_in"] == 1200
+    assert first["tokens_out"] == 8192 and first["tokens_reasoning"] == 8192
+
+
+def test_a_rejected_call_logs_the_provider_error(caplog) -> None:
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="riq_pipeline.llm")
+    rejected = ProviderError(400, "json_validate_failed")
+    rejected.body = {"error": {"code": "json_validate_failed", "failed_generation": "max completion tokens reached" + "x" * 500}}
+    llm, _, _ = _llm(rejected, rejected)
+    with pytest.raises(RetriesExhausted):
+        llm.ask("Draft.", TEXT, Draft)
+    [line] = _llm_call_lines(caplog)
+    assert line["outcome"] == "call_failed" and line["finish_reason"] is None
+    assert line["error"]["status"] == 400 and line["error"]["code"] == "json_validate_failed"
+    assert line["error"]["failed_generation"].startswith("max completion tokens reached")
+    assert len(line["error"]["failed_generation"]) == 200
+
+
+def test_a_good_reply_logs_its_finish_reason(caplog) -> None:
+    import logging
+
+    caplog.set_level(logging.INFO, logger="riq_pipeline.llm")
+    ok = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"label": "x"}'), finish_reason="stop")])
+    GroqLLM(FakeGroq(ok)).ask("Classify.", TEXT, Answer)
+    [line] = _llm_call_lines(caplog)
+    assert line["outcome"] == "ok" and line["finish_reason"] == "stop"

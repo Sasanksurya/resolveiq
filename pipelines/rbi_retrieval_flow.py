@@ -14,8 +14,9 @@ Tasks (each retried once by Prefect, each visible in the local Prefect UI if you
 6. log_to_mlflow  - one run in experiment `riq-retrieval`; recall@k is compared with the previous run and a
                     drop beyond config/quality_rules.yaml's rate_tolerance tags it regression=true (exit 3).
 
-Retrieval is measured on its own: the case's expected RBI category and mistake type are passed in, so a
-classifier miss doesn't count against retrieval. No LLM is called. Prefect runs locally (an ephemeral API
+Retrieval is measured on its own: the case's expected RBI category, mistake type and bank facts (loan type
+and start date, account type) are passed in, so a classifier or Verify miss doesn't count against retrieval.
+No LLM is called. Prefect runs locally (an ephemeral API
 under PREFECT_HOME); no Prefect Cloud account.
 """
 
@@ -26,7 +27,7 @@ import json
 import os
 import sys
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import numpy as np
@@ -41,13 +42,14 @@ from riq_pipeline.rbi_clauses import Clause  # noqa: E402
 from riq_pipeline.rbi_clauses import load_clauses as _load_clauses  # noqa: E402
 from riq_pipeline.redact import redact  # noqa: E402
 from riq_pipeline.retrieve import retrieve  # noqa: E402
-from riq_pipeline.schemas import MistakeType  # noqa: E402
+from riq_pipeline.schemas import MistakeType, VerifiedFacts  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 GOLDEN = REPO / "eval" / "golden" / "golden.jsonl"
 RULES = REPO / "config" / "quality_rules.yaml"
 EXPERIMENT = "riq-retrieval"
 ALERT_EXIT = 3
+GOLDEN_AS_OF = date(2026, 11, 28)  # the date the golden set's answers are computed for
 
 
 class MemoryStore:
@@ -117,6 +119,16 @@ def reciprocal_rank(ranked: list[str], expected: str) -> float:
     return 1.0 / (ranked.index(expected) + 1) if expected in ranked else 0.0
 
 
+def case_facts(case: dict) -> VerifiedFacts | None:
+    """What Verify would have handed retrieval for this golden case."""
+    e = case["expected"]
+    if not e.get("mistake_type"):
+        return None
+    return VerifiedFacts(verified=True, customer_id=case["customer_id"], mistake_type=e["mistake_type"],
+                         as_of_date=GOLDEN_AS_OF, loan_type=e.get("loan_type"),
+                         loan_sanctioned_on=e.get("loan_sanctioned_on"), account_type=e.get("account_type"))
+
+
 @task
 def evaluate(clauses: tuple[Clause, ...], vectors, cases: list[dict], ml_url: str | None, k: int) -> dict:
     store = MemoryStore(clauses, vectors)
@@ -125,7 +137,9 @@ def evaluate(clauses: tuple[Clause, ...], vectors, cases: list[dict], ml_url: st
     for case in cases:
         e = case["expected"]
         mistake = MistakeType[e["mistake_type"]] if e.get("mistake_type") else None
-        r = retrieve(redact(case["text"]).text, e["rbi_category"], mistake, store, ml, top_k=k)  # type: ignore[arg-type]
+        r = retrieve(redact(case["text"]).text, e["rbi_category"], mistake, store, ml,
+                     datetime.fromisoformat(case["filed_at"]), top_k=k,
+                     facts=case_facts(case))  # type: ignore[arg-type]
         ranked = [c.id for c in r.clauses]
         modes.add(("vectors" if r.used_vectors else "bm25") + ("+rerank" if r.reranked else ""))
         hit = recall_at(ranked, e["clause_id"], k)

@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable
 from datetime import date, timedelta
 from decimal import Decimal
 
-from riq_pipeline import money
+from riq_pipeline import clause_selection, money
 from riq_pipeline.bank_client import BankBadResponse, BankClient, BankNotFound
 from riq_pipeline.schemas import Customer, Fact, Loan, MistakeType, Transaction, VerifiedFacts
 
@@ -28,8 +28,8 @@ MIN_BALANCE_FEE = "Minimum balance non-maintenance charges"
 MIN_BALANCE: dict[str, Decimal] = {"savings": Decimal("5000.00"), "current": Decimal("10000.00")}
 # Same card, same merchant, same amount within this window = one purchase charged twice.
 DUPLICATE_WINDOW = timedelta(minutes=10)
-# Loan charges the bank discloses in its Key Fact Statement (KFS). The mock bank has
-# no KFS endpoint, so the list lives here. Any other charge on a loan was not disclosed.
+# Loan charges the bank discloses to borrowers. The mock bank has no Key Fact Statement
+# (KFS) endpoint, so the list lives here. Any other charge on a loan was not disclosed.
 DISCLOSED_LOAN_CHARGES = frozenset({"Loan processing fee", "Loan prepayment charges"})
 
 RULES: dict[MistakeType, str] = {
@@ -45,6 +45,10 @@ RULES: dict[MistakeType, str] = {
                                           "current Rs 10,000), so the charge was not leviable. "
                                           "Refund in full.",
 }
+
+# Loans sanctioned before the KFS rules (or of unknown date): no KFS to point to.
+RULE_LOAN_FEE_BEFORE_KFS = ("RBI Fair Practices Code: levying a charge later without having "
+                            "disclosed it to the borrower is an unfair practice. Refund in full.")
 
 Siblings = Callable[[], list[Transaction]]  # other transactions on the same account, fetched lazily
 
@@ -179,6 +183,7 @@ def _check_min_balance(customer: Customer, txn: Transaction, as_of: date) -> Ver
         return _unverified(customer.id, as_of, "The balance is below the minimum, so the charge "
                            "looks correct.", txn, [balance_fact])
     result = _refund_case(customer, txn, MistakeType.WRONG_MIN_BALANCE_CHARGE, as_of)
+    result.account_type = account.account_type
     result.facts += [balance_fact, Fact(label="Note", value="Uses the current balance: the bank "
                                         "API has no balance history")]
     return result
@@ -190,11 +195,17 @@ def _check_loan_fee(customer: Customer, txn: Transaction, as_of: date) -> Verifi
     charge = txn.description.split(" - ")[0].strip()
     loan_fact = Fact(label="Loan", value=f"{loan.loan_number} (debits account {loan.account_id})")
     if charge in DISCLOSED_LOAN_CHARGES:
-        return _unverified(customer.id, as_of, f"'{charge}' is disclosed in the loan's Key Fact "
-                           "Statement, so it can be charged.", txn, [loan_fact])
+        return _unverified(customer.id, as_of, f"'{charge}' is a disclosed loan charge, "
+                           "so it can be charged.", txn, [loan_fact])
     result = _refund_case(customer, txn, MistakeType.LOAN_UNDISCLOSED_FEE, as_of)
-    result.facts += [loan_fact, Fact(label="Disclosed in KFS?", value=f"No: '{charge}' is not a "
-                                     "disclosed charge")]
+    result.loan_type, result.loan_sanctioned_on = loan.loan_type, loan.start_date
+    kfs = clause_selection.kfs_applies(loan.loan_type, loan.start_date)
+    if not kfs:
+        result.rule = RULE_LOAN_FEE_BEFORE_KFS
+    result.facts += [loan_fact,
+                     Fact(label="Loan sanctioned", value=f"{loan.start_date or 'date unknown'}"),
+                     Fact(label="Disclosed in KFS?" if kfs else "Disclosed to the borrower?",
+                          value=f"No: '{charge}' is not a disclosed charge")]
     return result
 
 

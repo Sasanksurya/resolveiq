@@ -1,7 +1,12 @@
 """Hybrid retrieval of RBI clauses: pgvector + BM25, fused with RRF, reranked by a cross-encoder.
 
 1. Filter: only clauses whose rule fits the case (category_map.yaml rules for the
-   RBI category, the claimed mistake's rule, and IOS_2021 for escalation).
+   RBI category, the claimed mistake's rule, and one Ombudsman scheme).
+   The scheme depends on the date the complaint was received: RB-IOS 2021 before
+   1 July 2026, RB-IOS 2026 from that day.
+   Fee and card cases are narrower still: clause_selection.py names the clause ids
+   (by loan sanction date, account type and whether the complaint is overdue), so
+   search only orders them.
 2. Vector search (pgvector cosine over ml-service /embed vectors) and BM25 over
    the same clauses each produce a ranking.
 3. Reciprocal-rank fusion merges them: score = sum(1 / (k + rank)).
@@ -9,7 +14,7 @@
 
 The claimed mistake (from code keyword rules) adds a short English description to
 the query, which helps the English-only models with Hinglish complaints. The
-escalation clause (IOS 2021) is always returned separately, because every reply
+scheme's escalation clause is always returned separately, because every reply
 must tell the customer how to escalate.
 
 If ml-service is down, it degrades instead of failing: no embedding -> BM25 only;
@@ -21,6 +26,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Sequence
+from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Protocol
@@ -32,17 +38,19 @@ from psycopg.rows import tuple_row
 from pydantic import BaseModel, Field
 from rank_bm25 import BM25Okapi
 
+from riq_pipeline import clause_selection, money
 from riq_pipeline.classify import CATEGORY_MAP
 from riq_pipeline.config import load_env
 from riq_pipeline.ml_client import MLClient, MLServiceError
 from riq_pipeline.rbi_clauses import Clause, Rule
-from riq_pipeline.schemas import MistakeType
+from riq_pipeline.schemas import MistakeType, VerifiedFacts
 
 RRF_K = 60
 DEFAULT_TOP_K = 3
 CANDIDATES = 10  # per retriever, before fusion
-ALL_RULES: tuple[Rule, ...] = ("TAT_2019", "LIABILITY_2017", "IOS_2021")
-ESCALATION_ID = "IOS2021-ESCALATION"
+BANK_RULES: tuple[Rule, ...] = ("TAT_2019", "LIABILITY_2017")
+IOS_2026_START = date(2026, 7, 1)
+ESCALATION_IDS: dict[Rule, str] = {"IOS_2021": "IOS2021-ESCALATION", "IOS_2026": "IOS2026-ESCALATION"}
 ISSUE_QUERY: dict[MistakeType, str] = {
     MistakeType.UPI_FAILED_NO_CREDIT: "UPI account debited but the beneficiary account is not credited",
     MistakeType.ATM_NOT_DISPENSED: "ATM account debited but cash not dispensed",
@@ -53,6 +61,12 @@ ISSUE_QUERY: dict[MistakeType, str] = {
 ISSUE_RULES: dict[MistakeType, Rule] = {
     MistakeType.UPI_FAILED_NO_CREDIT: "TAT_2019",
     MistakeType.ATM_NOT_DISPENSED: "TAT_2019",
+}
+# Mistake types whose clauses come only from these documents (see clause_selection.py)
+CASE_RULES: dict[MistakeType, tuple[Rule, ...]] = {
+    MistakeType.CARD_DUPLICATE: ("RBC_2025", "CARDS_2025"),
+    MistakeType.LOAN_UNDISCLOSED_FEE: ("RBC_2025",),
+    MistakeType.WRONG_MIN_BALANCE_CHARGE: ("RBC_2025",),
 }
 
 
@@ -104,13 +118,21 @@ def _category_rules() -> dict[str, frozenset[str]]:
     return {cat: frozenset(rules) for cat, rules in found.items()}
 
 
-def allowed_rules(category: str | None, claimed: MistakeType | None) -> list[Rule]:
+def ombudsman_rule(received_at: datetime) -> Rule:
+    """The Ombudsman scheme for a complaint, by its received date in India."""
+    return "IOS_2026" if money.txn_date_ist(received_at) >= IOS_2026_START else "IOS_2021"
+
+
+def allowed_rules(category: str | None, claimed: MistakeType | None, received_at: datetime) -> list[Rule]:
+    scheme = ombudsman_rule(received_at)
+    if claimed in CASE_RULES:
+        return [*CASE_RULES[claimed], scheme]
     if not category or category not in _category_rules():
-        return list(ALL_RULES)
-    rules = set(_category_rules()[category]) | {"IOS_2021"}
+        return [*BANK_RULES, scheme]
+    rules = set(_category_rules()[category])
     if claimed in ISSUE_RULES:
         rules.add(ISSUE_RULES[claimed])
-    return [r for r in ALL_RULES if r in rules]
+    return [*(r for r in BANK_RULES if r in rules), scheme]
 
 
 # ---------- storage ----------
@@ -175,21 +197,31 @@ def build_query(text: str, claimed: MistakeType | None) -> str:
 
 
 def retrieve(text: str, category: str | None, claimed: MistakeType | None, store: ChunkStore,
-             ml: MLClient, top_k: int | None = None) -> Retrieval:
+             ml: MLClient, received_at: datetime, top_k: int | None = None,
+             facts: VerifiedFacts | None = None) -> Retrieval:
     load_env()
     top_k = top_k or int(os.environ.get("RETRIEVE_TOP_K") or DEFAULT_TOP_K)
     query = build_query(text, claimed)
-    rules = allowed_rules(category, claimed)
+    rules = allowed_rules(category, claimed, received_at)
+    escalation_id = ESCALATION_IDS[ombudsman_rule(received_at)]
     clauses = {c.id: c for c in store.clauses(rules)}
     notes: list[str] = []
+    limit = CANDIDATES
+    selected = _selected_ids(claimed, facts, received_at)
+    if selected is not None:
+        notes += [f"{cid} is not in the index: run index_rbi" for cid in selected if cid not in clauses]
+        limit = max(len(clauses), 1)  # rank everything, so no selected clause is cut off
+        clauses = {cid: c for cid, c in clauses.items() if cid in (*selected, escalation_id)}
 
     vector_ids: list[str] = []
     try:
-        vector_ids = store.nearest(ml.embed([query])[0], rules, CANDIDATES)
+        vector_ids = store.nearest(ml.embed([query])[0], rules, limit)
     except MLServiceError as exc:
         notes.append(f"vector search skipped: {exc}")
     bm25_ids = bm25_ranking(query, list(clauses.values()), CANDIDATES)
     fused = [(cid, s) for cid, s in rrf([vector_ids, bm25_ids]) if cid in clauses]
+    found = {cid for cid, _ in fused}
+    fused += [(cid, 0.0) for cid in selected or () if cid in clauses and cid not in found]
 
     scored, reranked = fused, False
     if fused:
@@ -204,13 +236,23 @@ def retrieve(text: str, category: str | None, claimed: MistakeType | None, store
         return RetrievedClause(**clauses[cid].model_dump(), score=round(float(score), 4),
                                vector_rank=_rank(vector_ids, cid), bm25_rank=_rank(bm25_ids, cid))
 
-    ranked = [(cid, score) for cid, score in scored if cid != ESCALATION_ID]
-    escalation = next((to_out(cid, sc) for cid, sc in scored if cid == ESCALATION_ID), None)
-    if escalation is None and ESCALATION_ID in clauses:
-        escalation = to_out(ESCALATION_ID, 0.0)
+    ranked = [(cid, score) for cid, score in scored if cid != escalation_id]
+    escalation = next((to_out(cid, sc) for cid, sc in scored if cid == escalation_id), None)
+    if escalation is None and escalation_id in clauses:
+        escalation = to_out(escalation_id, 0.0)
     return Retrieval(clauses=[to_out(cid, sc) for cid, sc in ranked[:top_k]], allowed_rules=rules,
                      used_vectors=bool(vector_ids), reranked=reranked, query=query,
                      escalation=escalation, notes=notes)
+
+
+def _selected_ids(claimed: MistakeType | None, facts: VerifiedFacts | None,
+                  received_at: datetime) -> tuple[str, ...] | None:
+    if facts is None:
+        return clause_selection.clause_ids(claimed)
+    overdue = money.resolution_overdue(money.txn_date_ist(received_at), facts.as_of_date)
+    return clause_selection.clause_ids(
+        claimed, loan_type=facts.loan_type, loan_sanctioned_on=facts.loan_sanctioned_on,
+        account_type=facts.account_type, resolution_overdue=overdue)
 
 
 def _rank(ranking: list[str], cid: str) -> int | None:

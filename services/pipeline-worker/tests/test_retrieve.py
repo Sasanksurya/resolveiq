@@ -3,13 +3,22 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime
 
 import httpx
 import pytest
 from riq_pipeline.ml_client import MLClient, MLServiceError
 from riq_pipeline.rbi_clauses import Clause, load_clauses
 from riq_pipeline.redact import redact
-from riq_pipeline.retrieve import ESCALATION_ID, allowed_rules, bm25_ranking, build_query, retrieve, rrf
+from riq_pipeline.retrieve import (
+    ESCALATION_IDS,
+    allowed_rules,
+    bm25_ranking,
+    build_query,
+    ombudsman_rule,
+    retrieve,
+    rrf,
+)
 from riq_pipeline.schemas import MistakeType as M
 
 from tests.fixtures import complaint
@@ -47,15 +56,18 @@ class FakeML:
 
 
 CLAUSES = load_clauses()
+BEFORE = datetime.fromisoformat("2026-06-30T23:59:00+05:30")  # last minute of RB-IOS 2021
+AFTER = datetime.fromisoformat("2026-07-01T00:00:00+05:30")   # first minute of RB-IOS 2026
+NOW = datetime.fromisoformat("2026-11-28T10:00:00+05:30")
 
 
 def test_allowed_rules_follow_the_category_map() -> None:
-    assert allowed_rules("DIGITAL_BANKING", M.UPI_FAILED_NO_CREDIT) == ["TAT_2019", "IOS_2021"]
-    assert allowed_rules("UNAUTHORISED_TXN", None) == ["LIABILITY_2017", "IOS_2021"]
-    assert allowed_rules("DEPOSIT_ACCOUNTS", None) == ["IOS_2021"]
+    assert allowed_rules("DIGITAL_BANKING", M.UPI_FAILED_NO_CREDIT, NOW) == ["TAT_2019", "IOS_2026"]
+    assert allowed_rules("UNAUTHORISED_TXN", None, NOW) == ["LIABILITY_2017", "IOS_2026"]
+    assert allowed_rules("DEPOSIT_ACCOUNTS", None, NOW) == ["IOS_2026"]
     # the claimed issue adds its rule even when the category alone would not
-    assert "TAT_2019" in allowed_rules("DEPOSIT_ACCOUNTS", M.ATM_NOT_DISPENSED)
-    assert allowed_rules(None, None) == ["TAT_2019", "LIABILITY_2017", "IOS_2021"]
+    assert "TAT_2019" in allowed_rules("DEPOSIT_ACCOUNTS", M.ATM_NOT_DISPENSED, NOW)
+    assert allowed_rules(None, None, NOW) == ["TAT_2019", "LIABILITY_2017", "IOS_2026"]
 
 
 def test_rrf_fuses_and_breaks_ties_by_id() -> None:
@@ -78,25 +90,42 @@ def test_query_gets_an_english_issue_description() -> None:
 def test_reranker_decides_the_order_and_escalation_is_always_attached() -> None:
     ml = FakeML(favourite="cash not dispensed")
     r = retrieve("my money", "ATM_DEBIT_CARD", M.ATM_NOT_DISPENSED,
-                 FakeStore(CLAUSES, ["TAT2019-UPI-4A", "TAT2019-ATM-1A"]), ml, top_k=2)  # type: ignore[arg-type]
+                 FakeStore(CLAUSES, ["TAT2019-UPI-4A", "TAT2019-ATM-1A"]), ml, NOW, top_k=2)  # type: ignore[arg-type]
     assert r.clauses[0].id == "TAT2019-ATM-1A" and r.reranked and r.used_vectors
-    assert r.escalation and r.escalation.id == ESCALATION_ID and ESCALATION_ID not in [c.id for c in r.clauses]
-    assert r.ids[-1] == ESCALATION_ID
-    assert all(c.rule in ("TAT_2019", "LIABILITY_2017", "IOS_2021") for c in r.clauses)
+    escalation_id = ESCALATION_IDS["IOS_2026"]
+    assert r.escalation and r.escalation.id == escalation_id and escalation_id not in [c.id for c in r.clauses]
+    assert r.ids[-1] == escalation_id
+    assert all(c.rule in ("TAT_2019", "LIABILITY_2017", "IOS_2026") for c in r.clauses)
     assert "cash not dispensed" in ml.rerank_queries[0]
 
 
 def test_filter_never_returns_a_clause_from_another_rule() -> None:
     r = retrieve("someone used my card without permission", "UNAUTHORISED_TXN", None,
-                 FakeStore(CLAUSES, [c.id for c in CLAUSES]), FakeML(), top_k=5)  # type: ignore[arg-type]
-    assert {c.rule for c in r.clauses} <= {"LIABILITY_2017", "IOS_2021"}
+                 FakeStore(CLAUSES, [c.id for c in CLAUSES]), FakeML(), NOW, top_k=5)  # type: ignore[arg-type]
+    assert {c.rule for c in r.clauses} <= {"LIABILITY_2017", "IOS_2026"}
 
 
 def test_ml_service_down_degrades_to_bm25_and_rrf_order() -> None:
     r = retrieve("UPI beneficiary not credited", "DIGITAL_BANKING", M.UPI_FAILED_NO_CREDIT,
-                 FakeStore(CLAUSES, []), FakeML(embed_ok=False, rerank_ok=False))  # type: ignore[arg-type]
+                 FakeStore(CLAUSES, []), FakeML(embed_ok=False, rerank_ok=False), NOW)  # type: ignore[arg-type]
     assert not r.used_vectors and not r.reranked and len(r.notes) == 2
     assert r.clauses[0].id == "TAT2019-UPI-4A"
+
+
+@pytest.mark.parametrize(("received", "rule", "other"), [
+    (BEFORE, "IOS_2021", "IOS_2026"),
+    (AFTER, "IOS_2026", "IOS_2021"),
+])
+def test_ombudsman_scheme_follows_the_complaint_received_date(received, rule, other) -> None:
+    r = retrieve("please help with my account", "DEPOSIT_ACCOUNTS", None,
+                 FakeStore(CLAUSES, [c.id for c in CLAUSES]), FakeML(), received, top_k=5)  # type: ignore[arg-type]
+    assert r.escalation and r.escalation.id == ESCALATION_IDS[rule]
+    assert r.allowed_rules == [rule] and other not in {c.rule for c in [*r.clauses, r.escalation]}
+
+
+def test_the_received_date_is_read_in_indian_time() -> None:
+    assert ombudsman_rule(datetime.fromisoformat("2026-06-30T18:29:00+00:00")) == "IOS_2021"  # 23:59 IST
+    assert ombudsman_rule(datetime.fromisoformat("2026-06-30T18:30:00+00:00")) == "IOS_2026"  # 00:00 IST, 1 July
 
 
 # ---------- integration: real index (pgvector) + real ml-service ----------
@@ -125,6 +154,6 @@ def test_live_retrieval_puts_the_right_tat_row_first(cid, category, issue, expec
     with connect() as conn:
         stats = index(conn, ml, CLAUSES)  # no-op when already indexed
         assert stats["clauses"] == len(CLAUSES)
-        r = retrieve(redact(complaint(cid)["text"]).text, category, issue, PgChunkStore(conn), ml)
+        r = retrieve(redact(complaint(cid)["text"]).text, category, issue, PgChunkStore(conn), ml, NOW)
     assert r.used_vectors and r.reranked
     assert r.clauses[0].id == expected, [(c.id, c.score) for c in r.clauses]

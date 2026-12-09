@@ -33,6 +33,14 @@ class Account:
     customer_id: int
     account_number: str
     ifsc: str
+    account_type: str
+
+
+@dataclass(frozen=True)
+class Loan:
+    loan_number: str
+    loan_type: str
+    start_date: date
 
 
 @dataclass(frozen=True)
@@ -67,6 +75,7 @@ class BankSnapshot:
     accounts: dict[int, Account]
     txns: dict[str, Txn]
     answer_key: list[KeyRow]
+    loans: dict[str, Loan]  # by loan number
 
     def account_of(self, customer_id: int) -> Account:
         return min((a for a in self.accounts.values() if a.customer_id == customer_id), key=lambda a: a.id)
@@ -86,7 +95,7 @@ def load_snapshot(url: str | None = None, bank_schema: str = "bank", eval_schema
     with psycopg.connect(url or database_url()) as conn, conn.cursor() as cur:
         cur.execute(f"SELECT id, full_name, email, phone, pan, city FROM {bank_schema}.customers")
         customers = {r[0]: Customer(*r) for r in cur.fetchall()}
-        cur.execute(f"SELECT id, customer_id, account_number, ifsc FROM {bank_schema}.accounts")
+        cur.execute(f"SELECT id, customer_id, account_number, ifsc, account_type FROM {bank_schema}.accounts")
         accounts = {r[0]: Account(*r) for r in cur.fetchall()}
         cur.execute(
             f"SELECT t.txn_ref, t.account_id, a.customer_id, t.channel, t.direction, t.amount, t.status,"
@@ -97,4 +106,6 @@ def load_snapshot(url: str | None = None, bank_schema: str = "bank", eval_schema
             f"SELECT id, txn_ref, customer_id, category, txn_date, delay_days, refund_amount,"
             f" compensation_amount FROM {eval_schema}.answer_key ORDER BY id")
         key = [KeyRow(*r) for r in cur.fetchall()]
-    return BankSnapshot(customers, accounts, txns, key)
+        cur.execute(f"SELECT loan_number, loan_type, start_date FROM {bank_schema}.loans")
+        loans = {r[0]: Loan(*r) for r in cur.fetchall()}
+    return BankSnapshot(customers, accounts, txns, key, loans)

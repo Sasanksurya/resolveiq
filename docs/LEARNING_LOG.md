@@ -790,3 +790,34 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **`frontend/src/test/helper.test.tsx`:** rules and page tests: validation, typed HTML stays text, no console output, retry keys.
 - **`frontend/src/test/helper.e2e.test.tsx`:** the same page against the running stack; skipped unless `E2E_BASE_URL` is set. It files one test case per run.
 - **`docs/screenshots/ui-part2/`:** one screenshot per step, with simulated data.
+
+## RB-IOS 2026 (Ombudsman scheme update)
+
+### `services/pipeline-worker/sql/migrations/001_rbi_chunks_allow_ios_2026.sql`
+- **What:** Changes the check rule on `riq.rbi_chunks` so it accepts `IOS_2026`.
+- **Why:** RB-IOS 2026 replaced the 2021 scheme on 1 July 2026. `CREATE TABLE IF NOT EXISTS` never changes a table that already exists, so old databases need an `ALTER TABLE`.
+- **Key concepts:** *migration* (a numbered, one-time change to a database that already holds data).
+
+### `services/pipeline-worker/riq_pipeline/migrations.py`
+- **What:** Runs each file in `sql/migrations/` once and records it in `riq.schema_migrations`. Called by `app.migrate` and by `index_rbi`.
+- **Why:** So every database (laptop, CI, Kubernetes) reaches the same shape, without a new dependency such as Alembic.
+- **Key concepts:** *ledger table* (remembers what has run); *transaction* (all of it applies or none does); *advisory lock* (two processes starting together can't both run a file).
+
+### `services/pipeline-worker/tests/test_migrations.py`
+- **What:** Builds the old table in a throwaway database, migrates it, and checks the new value is accepted, old rows survive and a second run does nothing.
+- **Why:** A migration that only works on an empty database is the usual way upgrades break.
+
+### Choosing the Ombudsman scheme (`retrieve.py`)
+- **What:** Complaints received before 1 July 2026 (India time) get the 2021 scheme's clauses; later ones get the 2026 scheme's.
+- **Why:** Both stay in the corpus, and the draft must never mix them.
+- **Key concepts:** *effective date*; *time zones* (18:30 UTC on 30 June is already 1 July in India).
+
+---
+
+## 2026-12-08 · RBI clauses for fee and duplicate-card cases (branch `feat/rbi-ios-2026`)
+
+- **`services/pipeline-worker/riq_pipeline/clause_selection.py`:** names the RBI paragraph for a loan fee, a minimum-balance charge or a card charged twice, from facts the bank gives: loan sanction date and account type. *Why:* these replies could only cite the escalation clause (or a charge-slip rule), because search had nothing better to find. *Key concepts:* *applicability* (a rule can be about the right topic and still not apply, like a rule that starts on 1 October 2024); *safe fallback* (unknown date or type gets the wider rule).
+- **`services/pipeline-worker/sql/migrations/002_rbi_chunks_allow_rbc_cards_2025.sql`:** lets `riq.rbi_chunks` hold the two new documents' clauses. *Key concept:* *check constraint* (the database refuses values it doesn't know).
+- **`services/pipeline-worker/tests/test_clause_selection.py`:** both sides of 1 October 2024, savings and current accounts, the card case, and that no selected clause carries a date a draft could copy into a reply. *Key concept:* *boundary test* (the day before and the first day).
+- **Verbatim quotes:** every new clause in `config/rbi_clauses.yaml` was compared with the PDF word for word. `…` marks text left out.
+- **Cards paragraph 85 and the deadline:** `money.resolution_overdue` compares the day the complaint was received plus 30 days with the "as of" date; only then does a duplicate-card reply get paragraph 85. *Key concept:* a rule with two conditions (the bank was at fault *and* took too long) needs both checked in code.

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from itertools import count
 
@@ -19,8 +19,10 @@ def account(id: int, account_type: str = "savings", balance: str = "50000.00") -
                    balance=Decimal(balance))
 
 
-def loan(id: int, account_id: int, loan_number: str) -> Loan:
-    return Loan(id=id, loan_number=loan_number, account_id=account_id, status="active")
+def loan(id: int, account_id: int, loan_number: str, start_date: date | None = None,
+         loan_type: str | None = "personal") -> Loan:
+    return Loan(id=id, loan_number=loan_number, account_id=account_id, status="active",
+                loan_type=loan_type, start_date=start_date)
 
 
 def customer(id: int, accounts: list[Account], loans: list[Loan] | None = None) -> Customer:

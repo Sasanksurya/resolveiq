@@ -89,6 +89,20 @@ def test_golden_file_has_the_planned_mix(golden) -> None:
     assert sum(c.llm_subset for c in golden) == 30
 
 
+def test_every_planted_mistake_names_the_clause_it_should_cite(golden) -> None:
+    originals = [c for c in golden if c.expected.bank_at_fault]
+    assert len(originals) == 188 and all(c.expected.clause_id for c in originals)
+    for c in originals:
+        e = c.expected
+        if e.mistake_type == "LOAN_UNDISCLOSED_FEE":
+            new = e.loan_sanctioned_on >= bg.KFS_LOANS_FROM
+            assert e.clause_id == ("RBC2025-348-5" if new else "RBC2025-327"), c.id
+        elif e.mistake_type == "WRONG_MIN_BALANCE_CHARGE":
+            assert e.clause_id == ("RBC2025-160-1" if e.account_type == "savings" else "RBC2025-81-3"), c.id
+        elif e.mistake_type == "CARD_DUPLICATE":
+            assert e.clause_id == "RBC2025-63-2", c.id
+
+
 def test_cases_are_in_filing_order_and_duplicates_come_later(golden) -> None:
     times = [c.filed_at for c in golden]
     assert times == sorted(times)

@@ -25,6 +25,17 @@ def test_golden_cases_with_a_clause_cover_three_languages() -> None:
     assert len(cases) >= 80 and {c["language"] for c in cases} == {"en", "hi-en", "te-en"}
 
 
+def test_fee_cases_pass_their_loan_date_and_account_type_to_retrieval() -> None:
+    cases = {c["id"]: c for c in f.load_cases.fn()}
+    old, new, savings = (f.case_facts(cases[i]) for i in ("G143", "G124", "G181"))
+    assert old.loan_sanctioned_on.year == 2022 and new.loan_sanctioned_on.year == 2026
+    assert old.loan_type and new.loan_type and savings.account_type == "savings"
+    for cid, expected in (("G143", "RBC2025-327"), ("G124", "RBC2025-348-5"), ("G181", "RBC2025-160-1"),
+                          ("G097", "RBC2025-63-2")):
+        out = f.evaluate.fn(f.load_clauses.fn(), None, [cases[cid]], None, 5)
+        assert cases[cid]["expected"]["clause_id"] == expected and out["metrics"]["recall_at_5"] == 1.0, cid
+
+
 def test_bm25_only_flow_logs_recall_and_flags_a_drop(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path / 'mlflow.db'}")
     monkeypatch.setenv("PREFECT_HOME", str(tmp_path / "prefect"))

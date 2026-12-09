@@ -8,6 +8,9 @@ from riq_eval import scorecard as sc
 from riq_eval.compare import compare
 from riq_eval.golden_schema import GoldenCase
 from riq_eval.judge import ClaimCheck, JudgeScore, judge_input
+from riq_eval.llm_cache import CachedLLM
+from riq_pipeline.llm import RetriesExhausted
+from riq_pipeline.redact import RedactedText
 
 
 def _case(cid: str, clause: str | None) -> GoldenCase:
@@ -112,3 +115,30 @@ def test_rubric_is_kept_when_only_faithfulness_failed() -> None:
     m = sc.draft_metrics(cases, outcomes, grades)
     assert m["drafts_graded"] == 2 and m["faithfulness_graded"] == 1
     assert m["faithfulness"] == 0.9 and m["judge_errors"] == 1
+
+
+def test_long_evidence_is_cut_instead_of_voiding_the_check() -> None:
+    check = ClaimCheck(claims=[{"claim": "30 day limit", "supported": True, "evidence": "x" * 900}])
+    assert len(check.claims[0].evidence) == 400 and check.score == 1.0
+
+
+def test_normalised_citations_are_counted_in_the_metrics() -> None:
+    cases = [_case("A", None), _case("B", None)]
+    outcomes = {"A": _outcome("A", "drafted", ["X"]), "B": _outcome("B", "needs_human")}
+    outcomes["A"].state["draft"]["citations_normalised"] = 1
+    outcomes["B"].state["draft"]["citations_normalised"] = 2
+    assert sc.draft_metrics(cases, outcomes, {})["citations_normalised"] == 3
+
+
+def test_a_call_that_used_up_its_retries_is_not_retried_by_the_cache(tmp_path) -> None:
+    calls = []
+
+    class Exhausted:
+        def ask(self, system, complaint, schema, context=""):
+            calls.append(1)
+            raise RetriesExhausted("429 on tokens per minute (TPM)")
+
+    llm = CachedLLM("judge/model", live=Exhausted(), mode="fill", path=tmp_path / "c.jsonl")
+    with pytest.raises(RetriesExhausted):
+        llm.ask("sys", RedactedText("t"), JudgeScore)
+    assert len(calls) == 1

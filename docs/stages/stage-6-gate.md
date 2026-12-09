@@ -1,6 +1,6 @@
 # Stage 6 gate result
 
-Run: 2026-12-08 07:20 UTC (`scripts/stage6_gate.sh`). Overall: **PASS**
+Run: 2026-12-08 08:19 UTC (`scripts/stage6_gate.sh`). Overall: **PASS**
 
 | Check | Result | Evidence |
 |---|---|---|

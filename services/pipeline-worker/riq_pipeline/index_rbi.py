@@ -19,6 +19,7 @@ import numpy as np
 import psycopg
 from pgvector.psycopg import register_vector
 
+from riq_pipeline import migrations
 from riq_pipeline.config import load_env
 from riq_pipeline.ml_client import MLClient
 from riq_pipeline.rbi_clauses import Clause, load_clauses
@@ -44,6 +45,7 @@ def connect(url: str | None = None) -> psycopg.Connection:
 
 def ensure_schema(conn: psycopg.Connection) -> None:
     conn.execute(DDL.read_text(encoding="utf-8"))
+    migrations.apply(conn)
     register_vector(conn)  # the vector type may only exist after CREATE EXTENSION
 
 

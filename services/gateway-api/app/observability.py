@@ -7,7 +7,7 @@
 * `register_ops_gauges(repo, queue)`: queue depth, dead-letter sizes and RBI deadline breaches,
   read at scrape time (one SQL query + one Redis round trip, cached 15 s).
 
-RBI deadline: under the RBI Integrated Ombudsman Scheme 2021 the customer may complain to the
+RBI deadline: under the RBI Integrated Ombudsman Scheme 2026 the customer may complain to the
 Ombudsman when the bank has not replied within 30 days. A case still open (not approved /
 edited_and_approved) RBI_RESOLUTION_DAYS after it was received is breaching; from
 RBI_AT_RISK_DAYS it is "at risk", so there is time to act.

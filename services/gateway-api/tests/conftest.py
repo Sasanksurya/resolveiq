@@ -78,7 +78,7 @@ GOOD_DRAFT = Draft(
     body=("Dear Customer, your UPI payment of 20 November 2026 was debited but not credited and was not "
           "reversed by 21 November 2026. We will credit Rs 12,000.00 plus compensation of Rs 700.00, a total "
           "of Rs 12,700.00, by 29 November 2026. If you are not satisfied you may escalate to the RBI Ombudsman."),
-    citations=["TAT2019-UPI-4A", "IOS2021-ESCALATION"], resolution_steps=["Credit the customer."],
+    citations=["TAT2019-UPI-4A", "IOS2026-ESCALATION"], resolution_steps=["Credit the customer."],
     deadline=date(2026, 11, 29))
 
 

@@ -14,7 +14,7 @@ from pydantic import BaseModel, field_validator
 from riq_pipeline.config import load_env
 
 CLAUSES_PATH = Path(__file__).resolve().parents[3] / "config" / "rbi_clauses.yaml"
-Rule = Literal["TAT_2019", "LIABILITY_2017", "IOS_2021"]
+Rule = Literal["TAT_2019", "LIABILITY_2017", "IOS_2021", "IOS_2026", "RBC_2025", "CARDS_2025"]
 
 
 class Clause(BaseModel):

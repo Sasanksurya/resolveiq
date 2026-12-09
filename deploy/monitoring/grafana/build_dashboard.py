@@ -59,7 +59,7 @@ ROWS: list[tuple[str, list[tuple]]] = [
          "none", 12, ""),
         ("Deadline breaches / at risk", "stat",
          [("riq_rbi_deadline_breaches", "breached (> 30 days)"), ("riq_rbi_deadline_at_risk", "at risk (25-30 days)")],
-         "none", 6, "RB-IOS 2021: the customer may go to the Ombudsman after 30 days without a reply."),
+         "none", 6, "RB-IOS 2026: the customer may go to the Ombudsman after 30 days without a reply."),
         ("Oldest open case", "stat", [("riq_oldest_open_case_age_days", "days")], "d", 6, ""),
     ]),
 ]

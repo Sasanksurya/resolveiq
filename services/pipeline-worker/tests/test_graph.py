@@ -145,6 +145,23 @@ def test_needs_human_case_can_be_escalated() -> None:
     assert out["status"] == "escalated"
 
 
+@pytest.mark.parametrize(("created_at", "expected"), [
+    ("2026-11-27T10:00:00+05:30", ["RBC2025-63-2"]),                    # inside 30 days on 28 Nov
+    ("2026-10-01T10:00:00+05:30", ["CARDS2025-85", "RBC2025-63-2"]),    # deadline was 31 Oct
+])
+def test_card_charged_twice_gets_cards_85_only_when_the_complaint_is_overdue(created_at, expected) -> None:
+    first = txn(305, "CARD", "1499.00", at=datetime(2026, 9, 20, 14, 5, tzinfo=IST), counterparty="Acme Ltd")
+    second = txn(305, "CARD", "1499.00", at=datetime(2026, 9, 20, 14, 7, tzinfo=IST), counterparty="Acme Ltd")
+    graph, _ = make(the_bank=FakeBank([customer(201, [account(305)])], [first, second]),
+                    ml=FakeML("ATM_DEBIT_CARD"), llm=DraftLLM(ManualReplyNeeded(["no model in this test"])))
+    state = {"case_id": "RIQ-1", "customer_id": 201, "txn_ref": second.txn_ref, "created_at": created_at,
+             "text": redact("My debit card was charged twice at Acme Ltd. Please refund.").text,
+             "needs_human_reasons": []}
+    out = graph.invoke(state, thread("RIQ-1"))
+    assert out["verified"]["mistake_type"] == "CARD_DUPLICATE"
+    assert sorted(c["id"] for c in out["retrieval"]["clauses"]) == expected
+
+
 def test_graph_has_the_planned_nodes() -> None:
     graph, _ = make()
     assert {"classify", "dedup", "verify", "retrieve", "draft", "await_approval", "needs_human", "human_gate",

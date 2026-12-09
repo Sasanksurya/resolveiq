@@ -67,4 +67,4 @@ tests:
           - exp_labels: {severity: critical}
             exp_annotations:
               summary: "1 open case(s) older than 30 days"
-              description: "The customer may now go to the RBI Ombudsman (RB-IOS 2021). Resolve or escalate today."
+              description: "The customer may now go to the RBI Ombudsman (RB-IOS 2026). Resolve or escalate today."

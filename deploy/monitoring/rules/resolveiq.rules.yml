@@ -74,7 +74,7 @@ groups:
         labels: {severity: critical}
         annotations:
           summary: "{{ $value }} open case(s) older than 30 days"
-          description: "The customer may now go to the RBI Ombudsman (RB-IOS 2021). Resolve or escalate today."
+          description: "The customer may now go to the RBI Ombudsman (RB-IOS 2026). Resolve or escalate today."
 
       - alert: RBIDeadlineAtRisk
         expr: max(riq_rbi_deadline_at_risk) > 0
