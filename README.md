@@ -219,14 +219,14 @@ A free public demo with no cloud host: the stack runs on your machine and a [Clo
 
 ```bash
 scripts/demo_up.sh      # builds the frontend, starts the stack and the tunnel, prints the public URL
-scripts/demo_down.sh    # stops the tunnel and the demo frontend (nothing else)
+scripts/demo_down.sh    # stops the tunnel and the demo frontend, then puts gateway and worker back on normal settings
 ```
 
 - **One port is public.** The tunnel points at the nginx frontend, which serves the React app and proxies `/v1/` to the gateway. nginx adds the bank API key on the server, so it never reaches a browser. The gateway, database and mock bank stay on `127.0.0.1`. The URL changes each time you start it, and it only works while your laptop is on.
 - **Nothing is sent.** `NOTIFY_MODE=console`, no SMTP variables reach the worker, and customer contacts are made up (`customerN@example.invalid`). The complaint form carries a "Demo - don't enter real data" banner.
 - **Capped.** `DEMO_DAILY_CASE_CAP` (default 50) limits new cases plus case-assistant questions per day (India time); past it the API answers 429. The count survives restarts. `/docs` is off.
 - **Staff console.** `/login` is reachable through the tunnel too. Only people you give the analyst password to can get in; don't put it in the README.
-- After `demo_down.sh`, the gateway and worker keep their demo settings until you run `docker compose up -d`.
+- `demo_down.sh` recreates only gateway-api and pipeline-worker from `docker-compose.yml` alone, so `DEMO_MODE`, the cap and the console-only notifications end with the demo. The database, Redis, mock bank and ML service are not touched.
 
 ## How to run
 
