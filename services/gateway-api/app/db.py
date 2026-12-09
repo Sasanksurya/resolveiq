@@ -169,6 +169,15 @@ class CaseRepo:
         with self.pool.connection() as conn:
             self._audit(conn, case_id, actor, action, None, detail)
 
+    def demo_usage_since(self, start: datetime) -> int:
+        """New cases plus case-assistant questions since `start` (what DEMO_DAILY_CASE_CAP counts)."""
+        with self.pool.connection() as conn:
+            row = conn.execute(
+                "SELECT (SELECT count(*) FROM riq.cases WHERE created_at >= %(s)s) + "
+                "(SELECT count(*) FROM riq.audit_log WHERE action = 'assistant_asked' AND at >= %(s)s) AS n",
+                {"s": start}).fetchone()
+        return int(row["n"])
+
     @staticmethod
     def _status_message(conn: psycopg.Connection, case_id: str, status: str) -> None:
         """One simulated-SMS status message per public status (Registered / In progress /

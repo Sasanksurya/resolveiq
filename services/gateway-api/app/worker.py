@@ -93,6 +93,7 @@ def main(argv: list[str] | None = None) -> None:
     from app.alert_webhook import make_route
     from app.config import database_url, load_repo_env
     from app.db import make_checkpointer_pool, make_pool
+    from app.demo import demo_contact, demo_mode
     from app.main import build_pipeline
 
     argv = sys.argv[1:] if argv is None else argv
@@ -115,7 +116,8 @@ def main(argv: list[str] | None = None) -> None:
     repo = CaseRepo(pool)
     pipeline = build_pipeline(None, repo, PostgresSaver(cp_pool))
     contacts = RetryingBank(BankClient.from_env())
-    rt = build_runtime(repo, pipeline, queue, Notifier.from_env(), contacts.get_contact)
+    contact_of = demo_contact if demo_mode() else contacts.get_contact  # demo: never use a real contact
+    rt = build_runtime(repo, pipeline, queue, Notifier.from_env(), contact_of)
     # The worker also takes Alertmanager's webhook (compose has no separate notification-service).
     metrics_server = start_metrics("9101", {"/alerts": make_route(rt.outbox.alerter)})
 
