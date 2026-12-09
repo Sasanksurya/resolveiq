@@ -1,0 +1,60 @@
+# Public laptop demo, on top of docker-compose.yml. Use scripts/demo_up.sh and scripts/demo_down.sh:
+#   docker compose -f docker-compose.yml -f docker-compose.demo.yml --profile demo up -d
+#
+# What is exposed: only the "frontend" container (nginx, one port). Cloudflare's quick tunnel
+# points at it from inside the compose network. nginx adds the bank API key on the server, so
+# the browser never sees it. The gateway, database and mock bank stay on 127.0.0.1.
+#
+# The "demo" profile lives in this file on purpose: without it there is no tunnel and no
+# frontend, so the safety settings below cannot be skipped by accident.
+#
+# The overrides below re-create gateway-api and pipeline-worker in demo-safe form:
+#   * NOTIFY_MODE=console: replies are logged, never sent.
+#   * SMTP_*, ALLOWED_EMAILS and ALERT_EMAIL are removed from the worker (!reset), so it holds no mail
+#     credentials or personal addresses. Telegram and WhatsApp variables are not passed by the base file.
+#   * DEMO_MODE=1: no /docs, and customer contacts are made up (customerN@example.invalid).
+#   * DEMO_DAILY_CASE_CAP: new cases + assistant questions per day, then HTTP 429.
+services:
+  gateway-api:
+    environment:
+      DEMO_MODE: "1"
+      DEMO_DAILY_CASE_CAP: ${DEMO_DAILY_CASE_CAP:-50}
+
+  pipeline-worker:
+    environment:
+      DEMO_MODE: "1"
+      NOTIFY_MODE: console
+      SMTP_USER: !reset null
+      SMTP_APP_PASSWORD: !reset null
+      SMTP_HOST: !reset null
+      SMTP_PORT: !reset null
+      SMTP_FROM: !reset null
+      ALLOWED_EMAILS: !reset null
+      ALERT_EMAIL: !reset null
+
+  frontend:
+    # Built React app on the project's own nginx config (frontend/nginx.conf.template):
+    # /v1/ -> gateway, /intake/* -> gateway with X-Api-Key added here.
+    profiles: [demo]
+    build: ./frontend
+    container_name: resolveiq-demo-frontend
+    restart: unless-stopped
+    depends_on:
+      gateway-api:
+        condition: service_healthy
+    environment:
+      GATEWAY_URL: http://gateway-api:8000
+      BANK_API_KEY: ${BANK_API_KEY:?set BANK_API_KEY in .env}
+    ports:
+      - "127.0.0.1:${DEMO_PORT:-8080}:8080"   # local check only; the tunnel uses the compose network
+
+  tunnel:
+    # Cloudflare quick tunnel: no account, nothing to install. The public URL changes on every start.
+    profiles: [demo]
+    image: cloudflare/cloudflared:2026.12.0
+    container_name: resolveiq-demo-tunnel
+    restart: "no"
+    command: ["tunnel", "--no-autoupdate", "--url", "http://frontend:8080"]
+    depends_on:
+      frontend:
+        condition: service_healthy
