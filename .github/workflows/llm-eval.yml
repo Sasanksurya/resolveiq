@@ -58,6 +58,9 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: "**/uv.lock"
+          # The stack's `uv run` servers are still up when the job ends and hold the cache
+          # lock, so pruning would time out and fail a job whose eval passed.
+          prune-cache: false
       - uses: actions/cache@v4
         if: steps.ready.outputs.run == 'true'
         with:
