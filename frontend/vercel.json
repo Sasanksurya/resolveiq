@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "functions": { "api/intake.js": { "maxDuration": 60 } },
+  "rewrites": [
+    { "source": "/v1/:path*", "destination": "https://resolveiq-api.onrender.com/v1/:path*" },
+    { "source": "/intake/complaints", "destination": "/api/intake" },
+    { "source": "/intake/customers/:customer(\\d+)/complaints", "destination": "/api/intake?customer=:customer" },
+    { "source": "/((?!api/|v1/|intake/).*)", "destination": "/index.html" }
+  ]
+}

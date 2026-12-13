@@ -5,6 +5,7 @@ dates come from fixed ranges (never "today"), so every run produces identical ro
 
 Usage:  uv run python seed.py            # rebuilds schemas "bank" and "bank_eval"
         uv run python seed.py --schema x # rebuilds "x" and "x_eval"
+        uv run python seed.py --no-role  # hosted database whose user cannot create roles
 
 main() also plants known mistakes (see plant.py) and writes their answer key to
 the separate "<schema>_eval" schema. It needs TEST_CUSTOMER_EMAIL and
@@ -395,6 +396,9 @@ def ensure_api_role(conn: psycopg.Connection, role: ApiRole) -> None:
     attrs = sql.SQL("LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS")
     with conn.transaction(), conn.cursor() as cur:
         exists = cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role.user,)).fetchone()
+        superuser = cur.execute("SELECT rolsuper FROM pg_roles WHERE rolname = current_user").fetchone()[0]
+        if exists and not superuser:
+            attrs = sql.SQL("LOGIN")  # only a superuser may restate SUPERUSER etc.; set at creation
         verb = sql.SQL("ALTER ROLE" if exists else "CREATE ROLE")
         cur.execute(sql.SQL("{} {} {} PASSWORD {}").format(verb, ident, attrs, sql.Literal(role.password)))
         cur.execute(sql.SQL("ALTER ROLE {} SET default_transaction_read_only = on").format(ident))
@@ -440,23 +444,26 @@ def answer_key_report(conn: psycopg.Connection, schema: str = DEFAULT_SCHEMA) ->
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--schema", default=DEFAULT_SCHEMA)
+    parser.add_argument("--no-role", action="store_true", help="don't create the read-only API role")
     args = parser.parse_args()
     import plant  # imported here because plant.py itself imports this module
 
     email, phone = get_test_contact()
-    role = get_api_role()
+    role = None if args.no_role else get_api_role()
     planted = plant.plant(generate(), plant.ContactDetails(email, phone))
     data = planted.data
     with psycopg.connect(get_admin_database_url()) as conn:
-        ensure_api_role(conn, role)
-        load(conn, data, args.schema, planted.answer_key, api_role=role.user)
+        if role:
+            ensure_api_role(conn, role)
+        load(conn, data, args.schema, planted.answer_key, api_role=role.user if role else None)
         report = answer_key_report(conn, args.schema)
     print(
         f"Seeded schema {args.schema!r}: {len(data.customers)} customers, "
         f"{len(data.accounts)} accounts, {len(data.loans)} loans, "
         f"{len(data.transactions)} transactions"
     )
-    print(f"API role {role.user!r}: SELECT on {args.schema!r} only")
+    if role:
+        print(f"API role {role.user!r}: SELECT on {args.schema!r} only")
     print(f"Answer key in {eval_schema_for(args.schema)!r} (test customer id {planted.test_customer_id}):")
     print(f"  {'category':<26} {'count':>5} {'refund (Rs)':>14} {'compensation (Rs)':>18}")
     for category, count, refund, comp in report:

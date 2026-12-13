@@ -12,27 +12,23 @@ Verify and the draft need them, and they are not personal on their own.
 The redaction map (placeholder -> original) stays server-side. Its repr hides
 the values, and it is a separate object from the redacted text, so it cannot be
 sent to an LLM by passing the text around.
+
+The Presidio recognizers and engine are in redact_engine.py, loaded on first use, so a
+small host does not pay for spaCy before there is a complaint to redact.
 """
 
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import NewType
-
-from presidio_analyzer import (
-    AnalyzerEngine,
-    EntityRecognizer,
-    Pattern,
-    PatternRecognizer,
-    RecognizerRegistry,
-    RecognizerResult,
-)
-from presidio_analyzer.nlp_engine import NlpArtifacts, NlpEngineProvider
-from presidio_analyzer.predefined_recognizers import CreditCardRecognizer, EmailRecognizer, SpacyRecognizer
+from typing import TYPE_CHECKING, NewType
 
 from riq_pipeline.signals import Span, protected_spans
+
+if TYPE_CHECKING:  # Presidio (with spaCy) is imported on the first redaction: it is slow to load
+    from presidio_analyzer import AnalyzerEngine, RecognizerResult
 
 RedactedText = NewType("RedactedText", str)  # the only text type llm.py accepts
 
@@ -88,34 +84,6 @@ def verhoeff_valid(number: str) -> bool:
     return check == 0
 
 
-class AadhaarRecognizer(PatternRecognizer):
-    def __init__(self) -> None:
-        super().__init__(supported_entity="IN_AADHAAR", name="AadhaarRecognizer",
-                         patterns=[Pattern("aadhaar", r"\b[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}\b", 0.6)],
-                         context=["aadhaar", "aadhar", "uid", "uidai"])
-
-    def validate_result(self, pattern_text: str) -> bool:
-        return verhoeff_valid(pattern_text)
-
-
-class GroupRecognizer(EntityRecognizer):
-    """Regex recognizer that redacts only the named group `pii` (e.g. the name after 'my name is')."""
-
-    def __init__(self, entity: str, name: str, pattern: str, score: float, flags: int = 0) -> None:
-        self.regex = re.compile(pattern, flags)
-        self.score = score
-        super().__init__(supported_entities=[entity], name=name)
-
-    def load(self) -> None:
-        pass
-
-    def analyze(self, text: str, entities: list[str], nlp_artifacts: NlpArtifacts | None = None):
-        if self.supported_entities[0] not in entities:
-            return []
-        return [RecognizerResult(self.supported_entities[0], m.start("pii"), m.end("pii"), self.score)
-                for m in self.regex.finditer(text)]
-
-
 _NAME = r"[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,3}"
 _TITLE = r"(?:Mr|Mrs|Ms|Miss|Dr|Shri|Smt|Sri|Kumari)"
 # spaCy's small model tags many Hinglish and banking words as names. Its PERSON
@@ -136,42 +104,21 @@ NAME_PATTERNS = [
 ACCOUNT_CONTEXT = r"(?:a/c|acct|account|acc)(?:\s*(?:no\.?|number|num|#))?\s*(?:is\s*)?[:\-#.]?\s*"
 
 
-def _recognizers() -> list[EntityRecognizer]:
-    return [
-        SpacyRecognizer(supported_entities=["PERSON"]),
-        EmailRecognizer(),
-        CreditCardRecognizer(),
-        AadhaarRecognizer(),
-        PatternRecognizer(supported_entity="IN_PAN", name="PanRecognizer",
-                          patterns=[Pattern("pan", r"\b[A-Za-z]{3}[ABCFGHLJPTabcfghljpt][A-Za-z]\d{4}[A-Za-z]\b", 0.85)]),
-        PatternRecognizer(supported_entity="UPI_VPA", name="UpiVpaRecognizer",
-                          patterns=[Pattern("vpa", r"\b[\w.\-]{2,256}@[A-Za-z][A-Za-z0-9]{1,63}\b(?!\.[A-Za-z])", 0.9)]),
-        PatternRecognizer(supported_entity="IN_IFSC", name="IfscRecognizer",
-                          patterns=[Pattern("ifsc", r"\b[A-Za-z]{4}0[A-Za-z0-9]{6}\b", 0.85)]),
-        PatternRecognizer(supported_entity="IN_PHONE", name="IndianPhoneRecognizer",
-                          patterns=[Pattern("mobile", r"(?<![\w+])(?:\+91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}\b", 0.7)]),
-        GroupRecognizer("BANK_ACCOUNT", "BankAccountRecognizer",
-                        rf"(?i:\b{ACCOUNT_CONTEXT})(?P<pii>\d{{9,18}})\b", 0.8),
-        *[GroupRecognizer("PERSON", f"NamePattern{i}", p, 0.85) for i, p in enumerate(NAME_PATTERNS)],
-    ]
+_analyzer_lock = threading.Lock()
+
+
+def analyzer() -> AnalyzerEngine:
+    """Built once per process: loading spaCy takes about a second (many on a small host).
+    Locked, so two first requests can't each load it."""
+    with _analyzer_lock:
+        return _analyzer()
 
 
 @lru_cache(maxsize=1)
-def analyzer() -> AnalyzerEngine:
-    """Built once per process: loading spaCy takes about a second."""
-    provider = NlpEngineProvider(nlp_configuration={
-        "nlp_engine_name": "spacy", "models": [{"lang_code": "en", "model_name": SPACY_MODEL}],
-        # Only spaCy's PERSON label is used; ignoring the rest keeps the logs quiet.
-        "ner_model_configuration": {
-            "model_to_presidio_entity_mapping": {"PERSON": "PERSON", "PER": "PERSON"},
-            "labels_to_ignore": ["CARDINAL", "ORDINAL", "DATE", "TIME", "MONEY", "PERCENT", "QUANTITY",
-                                 "ORG", "GPE", "LOC", "NORP", "FAC", "PRODUCT", "EVENT", "WORK_OF_ART",
-                                 "LAW", "LANGUAGE"]}})
-    registry = RecognizerRegistry(supported_languages=["en"])
-    for recognizer in _recognizers():
-        registry.add_recognizer(recognizer)
-    return AnalyzerEngine(nlp_engine=provider.create_engine(), registry=registry,
-                          supported_languages=["en"])
+def _analyzer() -> AnalyzerEngine:
+    from riq_pipeline.redact_engine import build_analyzer
+
+    return build_analyzer()
 
 
 # ---------- redaction ----------
@@ -197,7 +144,7 @@ def _clean(text: str, r: RecognizerResult, keep: list[Span]) -> RecognizerResult
 
 
 def _from_spacy(r: RecognizerResult) -> bool:
-    return (r.recognition_metadata or {}).get(RecognizerResult.RECOGNIZER_NAME_KEY) == "SpacyRecognizer"
+    return (r.recognition_metadata or {}).get(r.RECOGNIZER_NAME_KEY) == "SpacyRecognizer"
 
 
 def _is_name_word(word: str) -> bool:
@@ -220,7 +167,7 @@ def _trim_name(text: str, r: RecognizerResult) -> RecognizerResult | None:
     if not 2 <= len(words) <= 4 or not all(_is_name_word(w) for _, _, w in words):
         return None
     start, end = words[0][0], words[0][0] + len(text[words[0][0]:words[-1][1]].rstrip(".,;:!?"))
-    return RecognizerResult("PERSON", start, end, r.score, recognition_metadata=r.recognition_metadata)
+    return type(r)("PERSON", start, end, r.score, recognition_metadata=r.recognition_metadata)
 
 
 def _resolve(text: str, results: list[RecognizerResult]) -> list[RecognizerResult]:

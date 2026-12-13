@@ -821,3 +821,28 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **`services/pipeline-worker/tests/test_clause_selection.py`:** both sides of 1 October 2024, savings and current accounts, the card case, and that no selected clause carries a date a draft could copy into a reply. *Key concept:* *boundary test* (the day before and the first day).
 - **Verbatim quotes:** every new clause in `config/rbi_clauses.yaml` was compared with the PDF word for word. `…` marks text left out.
 - **Cards paragraph 85 and the deadline:** `money.resolution_overdue` compares the day the complaint was received plus 30 days with the "as of" date; only then does a duplicate-card reply get paragraph 85. *Key concept:* a rule with two conditions (the bank was at fault *and* took too long) needs both checked in code.
+
+---
+
+## 2026-12-13 · Free public deployment: Render + Vercel (branch `feat/render-deploy`)
+
+- **`Dockerfile.render`:** the whole backend in one image for a 512 MB host. *Why:* the free tier gives one small service. *Key concepts:* *multi-stage build* (scikit-learn is used to convert the model, then left behind); *memory limit* (the kernel kills a container that exceeds it).
+- **`render.yaml`:** Render's "Blueprint": the web service, the database, and which values are secrets (`sync: false` = typed into the dashboard, never stored in git). *Key concept:* *infrastructure as code*.
+- **`services/pipeline-worker/riq_pipeline/onnx_ml.py`:** embeddings, reranker and classifier without torch or scikit-learn. *Why:* they needed about 300 MB more. *Key concepts:* *ONNX* (a portable model format); *memory mapping* (weights stay in the file and the kernel reads pages as needed); *parity test* (the new code must give the old code's numbers).
+- **`services/pipeline-worker/riq_pipeline/redact_engine.py`:** Presidio's recognizers, moved out of `redact.py`. *Why:* importing spaCy cost about 25 s of every cold start at 0.1 CPU. *Key concept:* *lazy import*.
+- **`services/pipeline-worker/tests/test_onnx_ml.py`:** the NumPy classifier against scikit-learn on a tiny model.
+- **`config/onnx_models.sha256`** and **`scripts/fetch_onnx_models.py`:** download the model files at a fixed version, check each file's fingerprint, and convert the classifier. *Key concept:* *supply-chain pinning*.
+- **`services/gateway-api/app/production.py`:** the hosted settings. Safety ones are forced (console notifications, Groq only, demo mode). Database-role passwords are derived from the database password with *HMAC*, so there are fewer secrets to copy.
+- **`services/gateway-api/app/bootstrap.py`:** fills an empty database, and does nothing when nothing changed. *Key concepts:* *idempotency* (running twice is safe); *fingerprint* (a hash of the inputs); *advisory lock* (two runs can't overlap).
+- **`services/gateway-api/app/render.py`:** starts the container: settings, database, mock bank, API.
+- **`services/gateway-api/app/mock_bank.py`:** runs the mock bank in the same process. *Why:* a second Python process costs about 70 MB. Both packages are called `app`, so one is imported with the other set aside.
+- **`services/gateway-api/app/outbox_loop.py`:** delivers status messages from a background *thread*, the job the worker does elsewhere.
+- **`services/gateway-api/tests/test_render.py`:** forced settings, the daily cap, the second login, seeding twice, and that seeding never skips maker-checker.
+- **`config/demo_cases.yaml`:** the six cases the demo starts with, copied from the golden set.
+- **`scripts/seed_render.sh`:** the same database setup, run from your terminal.
+- **`scripts/render_check.sh`, `render_check.py`, `groq_stub.py`:** run the image with Render's limits and measure memory. *Key concepts:* *cgroup* (how Linux counts a container's memory); *stub* (a stand-in server, so a test spends no API quota); *observer effect* (each `docker exec` used about 60 ms of the container's 100 ms CPU per second, so sampling that way made every timing 2-3 times too slow; one long-running sampler fixed it).
+- **Run queue and background seed (`app/runner.py`, `app/main.py`):** production runs two cases at a time, and seeds a new database after the server is listening. *Key concepts:* *bounded concurrency* (a small thread pool with a queue, so waiting cases hold no request thread); *liveness vs readiness* ("the process is up" and "it can serve" are different answers: 200 `starting`, then `ok`).
+- **`frontend/vercel.json`:** sends `/v1/*` to Render, so the browser only talks to one origin. *Key concept:* *rewrite* (a server-side proxy).
+- **`frontend/api/intake.js`:** a *serverless function* that adds the bank API key, so the key never reaches the browser.
+- **`frontend/src/api/wake.ts`** and **`components/WakeBanner.tsx`:** ping the sleeping server until it answers, then send the request once. *Key concept:* *cold start*.
+- **`frontend/src/test/intake.test.js`** and **`wake.test.tsx`:** the function, the wake-up, and the demo login box.

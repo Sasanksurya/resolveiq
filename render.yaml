@@ -1,0 +1,53 @@
+# Render Blueprint: one free web service and one free Postgres. In the Render dashboard:
+# New > Blueprint > this repository. It asks for every `sync: false` value; none is stored here.
+# See "Deploy" in README.md.
+databases:
+  - name: resolveiq-db
+    plan: free
+    region: singapore
+    databaseName: resolveiq
+    user: resolveiq
+    postgresMajorVersion: "17"
+
+services:
+  - type: web
+    name: resolveiq-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile.render
+    dockerContext: .
+    healthCheckPath: /v1/healthz  # answers without touching the database
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: resolveiq-db
+          property: connectionString
+      # Secrets, typed into the dashboard
+      - key: GROQ_API_KEY
+        sync: false
+      - key: BANK_API_KEY  # the same value as on Vercel
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: ANALYST_USERNAME  # your private login
+        sync: false
+      - key: ANALYST_PASSWORD_HASH
+        sync: false
+      - key: DEMO_ANALYST_USERNAME  # the login shown to visitors
+        sync: false
+      - key: DEMO_ANALYST_PASSWORD_HASH
+        sync: false
+      - key: MANAGER_USERNAME  # optional, private: the second signature on large amounts
+        sync: false
+      - key: MANAGER_PASSWORD_HASH
+        sync: false
+      # Settings (app.production also forces console notifications and Groq only)
+      - key: DEMO_DAILY_CAP
+        value: "50"
+      - key: RATE_LIMIT_LOGIN  # visitors reach the API through one proxy, so they share this
+        value: 20/minute
+      - key: GROQ_MODEL
+        value: qwen/qwen3.8-27b
+      - key: GROQ_FALLBACK_MODEL
+        value: openai/gpt-oss-20b

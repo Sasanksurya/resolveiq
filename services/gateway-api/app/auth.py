@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hmac
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -20,6 +21,8 @@ from app.config import Settings
 ALGORITHM = "HS256"
 ROLES = ("analyst", "manager")
 _hasher = PasswordHasher()
+# One argon2 verify takes 64 MB; one at a time, so parallel logins can't exhaust a small host.
+_verify_lock = threading.Lock()
 _DUMMY_HASH = _hasher.hash("timing-equaliser-not-a-real-password")
 _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 _bearer = HTTPBearer(auto_error=False)
@@ -42,7 +45,8 @@ def hash_password(password: str) -> str:
 def authenticate(settings: Settings, username: str, password: str) -> User | None:
     account = next((a for a in settings.accounts if hmac.compare_digest(a.username, username)), None)
     try:
-        _hasher.verify(account.password_hash if account else _DUMMY_HASH, password)
+        with _verify_lock:
+            _hasher.verify(account.password_hash if account else _DUMMY_HASH, password)
     except (VerificationError, InvalidHashError):
         return None
     return User(account.username, account.role) if account else None

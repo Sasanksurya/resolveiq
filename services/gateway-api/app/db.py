@@ -107,6 +107,16 @@ class CaseRepo:
                 assert row is not None
                 return row["case_id"], False
 
+    def demo_usage_today(self) -> int:
+        """LLM-using requests since midnight IST, for DEMO_MODE's daily cap. Counted from the
+        database, so a restart does not reset it; seeded demo cases don't count."""
+        today = "date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'"
+        with self.pool.connection() as conn:
+            return conn.execute(
+                f"SELECT (SELECT count(*) FROM riq.cases WHERE source_client <> 'demo-seed' AND created_at >= {today}) "
+                f"+ (SELECT count(*) FROM riq.audit_log WHERE action = 'assistant_asked' AND at >= {today}) AS n"
+            ).fetchone()["n"]
+
     # ---------- pipeline events ----------
 
     def record(self, case_id: str, action: str, changes: dict[str, Any], actor: str = "system") -> None:
@@ -241,6 +251,12 @@ class CaseRepo:
                                     "ORDER BY created_at DESC LIMIT %s", (status, limit)).fetchall()
             return conn.execute(f"SELECT {LIST_COLUMNS} FROM riq.cases ORDER BY created_at DESC LIMIT %s",
                                 (limit,)).fetchall()
+
+    def unstarted(self) -> list[str]:
+        """Cases filed but not yet picked up by the pipeline, oldest first."""
+        with self.pool.connection() as conn:
+            rows = conn.execute("SELECT case_id FROM riq.cases WHERE status = 'received' ORDER BY created_at").fetchall()
+        return [r["case_id"] for r in rows]
 
     def earlier_cases(self, customer_id: int, exclude_case_id: str) -> list[CaseRef]:
         with self.pool.connection() as conn:

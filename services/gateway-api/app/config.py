@@ -50,6 +50,10 @@ class Settings:
     rate_complaints: str = "30/minute"
     rate_login: str = "5/minute"
     redis_url: str | None = field(default=None, repr=False)  # set: complaints go through the Redis queue
+    # APP_ENV=production (the single hosted container): no /docs or /metrics, and this
+    # process also delivers the outbox, because there is no worker.
+    production: bool = False
+    demo_daily_cap: int | None = None  # DEMO_MODE=1: LLM-using requests allowed per Indian day
 
 
 def app_role() -> tuple[str, str]:
@@ -71,13 +75,16 @@ def database_url() -> str:
 def get_settings() -> Settings:
     load_repo_env()
     accounts = []
-    for role in ("analyst", "manager"):
-        user = os.environ.get(f"{role.upper()}_USERNAME", "").strip()
-        hashed = os.environ.get(f"{role.upper()}_PASSWORD_HASH", "").strip()
+    # DEMO_ANALYST_* is a second analyst login whose password is published for visitors.
+    for prefix, role in (("ANALYST", "analyst"), ("MANAGER", "manager"), ("DEMO_ANALYST", "analyst")):
+        user = os.environ.get(f"{prefix}_USERNAME", "").strip()
+        hashed = os.environ.get(f"{prefix}_PASSWORD_HASH", "").strip()
         if user and hashed:
             if not hashed.startswith("$argon2"):
-                raise RuntimeError(f"{role.upper()}_PASSWORD_HASH is not an argon2 hash. Make one with "
+                raise RuntimeError(f"{prefix}_PASSWORD_HASH is not an argon2 hash. Make one with "
                                    "`uv run python -m app.hash_password` and wrap it in single quotes in .env")
+            if any(a.username == user for a in accounts):
+                raise RuntimeError(f"{prefix}_USERNAME repeats another account's username")
             accounts.append(Account(user, hashed, role))
     if not accounts:
         raise RuntimeError("set ANALYST_USERNAME / ANALYST_PASSWORD_HASH (see .env.example)")
@@ -91,4 +98,7 @@ def get_settings() -> Settings:
         rate_complaints=os.environ.get("RATE_LIMIT_COMPLAINTS") or "30/minute",
         rate_login=os.environ.get("RATE_LIMIT_LOGIN") or "5/minute",
         redis_url=os.environ.get("REDIS_URL", "").strip() or None,
+        production=os.environ.get("APP_ENV", "").strip().lower() == "production",
+        demo_daily_cap=(int(os.environ.get("DEMO_DAILY_CAP") or 50)
+                        if os.environ.get("DEMO_MODE", "").strip() == "1" else None),
     )

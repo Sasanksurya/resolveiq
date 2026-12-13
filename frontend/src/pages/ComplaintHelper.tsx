@@ -17,6 +17,8 @@ const CHECKS = [checkType, checkDetails, checkDescription];
 function sendError(error: unknown): string {
   if (!(error instanceof ApiError)) return "Could not reach the server. Your answers are still here: try again.";
   if (error.status === 0) return "The server did not answer in time. Press Submit again: it will not create a second case.";
+  // The hosted demo's daily cap says so in its own words.
+  if (error.status === 429 && String(error.detail).includes("daily limit")) return `Not sent: ${error.detail}.`;
   if (error.status === 429) return "Too many complaints were sent just now. Wait a minute, then press Submit again.";
   return `Could not send the complaint (${error.status}). Your answers are still here: try again.`;
 }

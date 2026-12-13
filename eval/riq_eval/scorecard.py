@@ -133,6 +133,8 @@ class Runner:
     def _ml():
         from riq_pipeline.ml_client import MLClient
 
+        if os.environ.get("ML_BACKEND", "").strip().lower() == "onnx":
+            return MLClient.from_env()  # the production container's in-process models
         return MLClient(os.environ["ML_SERVICE_URL"], timeout_s=60.0)
 
     @staticmethod

@@ -18,6 +18,14 @@ dependencies = [
     "uvicorn>=0.55.0",
 ]
 
+[project.optional-dependencies]
+# The single production container (Dockerfile.render): in-process ONNX models and the
+# mock bank (whose seed needs Faker). Not installed for local, CI or compose.
+render = [
+    "faker==40.63.0",  # the mock bank's locked version: same seed, same simulated data
+    "riq-pipeline[onnx]",
+]
+
 [tool.uv]
 package = false
 

@@ -26,6 +26,8 @@ CHECKPOINT_SCHEMA = "riq_graph"
 
 
 def ensure_role(conn: psycopg.Connection, user: str, password: str) -> None:
+    if user == conn.info.user:
+        return  # a hosted database whose owner can't create roles runs the app as the owner
     exists = conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (user,)).fetchone()
     verb = "ALTER" if exists else "CREATE"
     conn.execute(sql.SQL(verb + " ROLE {} WITH LOGIN PASSWORD {}").format(
