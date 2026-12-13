@@ -210,7 +210,7 @@ Totals include file cache the kernel can reclaim, so they vary between runs (up 
    openssl rand -hex 32
    ```
 2. **Render:** New > Blueprint > this repository. [render.yaml](render.yaml) creates `resolveiq-api` and `resolveiq-db` and asks for the secrets. Paste hashes as they are, **without quotes**. The first start fills the empty database (mock bank, RBI index, demo cases) in the background, about 4 minutes at 0.1 CPU: the health check passes as soon as the server listens, and until the seed is done the console shows "Waking up the server…" and other requests get 503. Demo cases are drafted with your Groq key (if it is wrong then, they are left for a human; recreate the database to redo them).
-3. If Render gave the service another URL than `https://resolveiq-api.onrender.com` (the name is taken), put that URL in [frontend/vercel.json](frontend/vercel.json) and in Vercel's `GATEWAY_URL`.
+3. [frontend/vercel.json](frontend/vercel.json) and [frontend/api/intake.js](frontend/api/intake.js) point at `https://resolveiq-api-7sgm.onrender.com`. If your Render service has another URL, put it in `vercel.json` (the `/v1` rewrite) and in Vercel's `GATEWAY_URL`.
 4. **Vercel:** import the repository, set **Root Directory** to `frontend`, add the variables below, deploy.
 
 To fill or refresh the database from your own terminal instead (safe to run twice; the URL is never printed):
