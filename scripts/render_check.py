@@ -29,14 +29,14 @@ process_peak = 0  # highest "anon" seen: memory the kernel can't take back, unli
 
 
 def sample_process_memory() -> None:
+    """One long-running exec: an exec per sample would eat the 0.1 CPU being measured."""
     global process_peak
-    while True:
-        try:
-            stat = dict(line.split() for line in memory("memory.stat").splitlines())
-        except subprocess.CalledProcessError:
-            return
-        process_peak = max(process_peak, int(stat["anon"]))
-        time.sleep(1)
+    loop = ('while :; do while read -r key value; do [ "$key" = anon ] && echo "$value"; done '
+            "</sys/fs/cgroup/memory.stat; sleep 2; done")
+    with subprocess.Popen(["docker", "exec", container, "sh", "-c", loop], stdout=subprocess.PIPE,
+                          text=True) as sampler:
+        for line in sampler.stdout:
+            process_peak = max(process_peak, int(line))
 
 
 threading.Thread(target=sample_process_memory, daemon=True).start()

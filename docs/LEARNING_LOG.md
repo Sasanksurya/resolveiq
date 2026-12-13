@@ -840,7 +840,7 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **`services/gateway-api/tests/test_render.py`:** forced settings, the daily cap, the second login, seeding twice, and that seeding never skips maker-checker.
 - **`config/demo_cases.yaml`:** the six cases the demo starts with, copied from the golden set.
 - **`scripts/seed_render.sh`:** the same database setup, run from your terminal.
-- **`scripts/render_check.sh`, `render_check.py`, `groq_stub.py`:** run the image with Render's limits and measure memory. *Key concepts:* *cgroup* (how Linux counts a container's memory); *stub* (a stand-in server, so a test spends no API quota).
+- **`scripts/render_check.sh`, `render_check.py`, `groq_stub.py`:** run the image with Render's limits and measure memory. *Key concepts:* *cgroup* (how Linux counts a container's memory); *stub* (a stand-in server, so a test spends no API quota); *observer effect* (each `docker exec` used about 60 ms of the container's 100 ms CPU per second, so sampling that way made every timing 2-3 times too slow; one long-running sampler fixed it).
 - **`frontend/vercel.json`:** sends `/v1/*` to Render, so the browser only talks to one origin. *Key concept:* *rewrite* (a server-side proxy).
 - **`frontend/api/intake.js`:** a *serverless function* that adds the bank API key, so the key never reaches the browser.
 - **`frontend/src/api/wake.ts`** and **`components/WakeBanner.tsx`:** ping the sleeping server until it answers, then send the request once. *Key concept:* *cold start*.

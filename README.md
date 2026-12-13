@@ -187,6 +187,18 @@ A free public demo: the backend as **one** Render web service (512 MB, 0.1 CPU) 
 
 **Proof it fits:** `scripts/render_check.sh` builds the image, runs it with 512 MB and 0.1 CPU against a throwaway Postgres whose user is not a superuser, and takes one complaint through retrieval, drafting, both approvals and delivery. It makes no live Groq call: a local stand-in answers the real Groq client.
 
+Measured at 0.1 CPU and 512 MB (13 Dec 2026), no out-of-memory kills:
+
+| | Time | Peak memory |
+|---|---|---|
+| First boot, filling an empty database | 5 min | 462 MB (other runs touched 512 MB, mostly file cache) |
+| Cold start, database ready | 42 s | 117 MB |
+| First complaint accepted after that | 25 s | |
+| Pipeline finished, after a login | 35 s later | 290 MB end to end (up to 455 MB when the file cache is counted against the container) |
+| Five complaints at once | | 499 MB, of which 357 MB process memory |
+
+Render adds its own time to start a sleeping service, and real Groq calls are slower than the stand-in.
+
 ### Steps
 
 1. **Make the values** on your machine. Two password hashes (your private login, and the one you will publish), and two random strings:
@@ -196,7 +208,7 @@ A free public demo: the backend as **one** Render web service (512 MB, 0.1 CPU) 
    ```bash
    openssl rand -hex 32
    ```
-2. **Render:** New > Blueprint > this repository. [render.yaml](render.yaml) creates `resolveiq-api` and `resolveiq-db` and asks for the secrets. Paste hashes as they are, **without quotes**. The first start fills the empty database (mock bank, RBI index, demo cases) before it answers, about 6 minutes at 0.1 CPU. Demo cases are drafted with your Groq key (if it is wrong then, they are left for a human; recreate the database to redo them).
+2. **Render:** New > Blueprint > this repository. [render.yaml](render.yaml) creates `resolveiq-api` and `resolveiq-db` and asks for the secrets. Paste hashes as they are, **without quotes**. The first start fills the empty database (mock bank, RBI index, demo cases) before it answers, about 5 minutes at 0.1 CPU. Demo cases are drafted with your Groq key (if it is wrong then, they are left for a human; recreate the database to redo them).
 3. If Render gave the service another URL than `https://resolveiq-api.onrender.com` (the name is taken), put that URL in [frontend/vercel.json](frontend/vercel.json) and in Vercel's `GATEWAY_URL`.
 4. **Vercel:** import the repository, set **Root Directory** to `frontend`, add the variables below, deploy.
 
@@ -238,7 +250,7 @@ No database-role passwords or de-duplication key to set: they are derived from t
 
 ### Limits of the free tiers
 
-- The service sleeps after 15 idle minutes. Waking takes a minute or two at 0.1 CPU; the console shows "Waking up the server…" and waits. The first complaint after that is slower while the models load.
+- The service sleeps after 15 idle minutes. Waking takes about a minute (42 s of it is this app starting); the console shows "Waking up the server…" and waits. The first complaint after that is slower (about 25 s) while the models load.
 - Render's free Postgres [expires 30 days after creation](https://render.com/docs/free), with 14 days to upgrade before the data is deleted, and has no backups. Recreating it re-seeds itself; visitors' cases are lost.
 - Anyone with the demo login sees every case, including other visitors' (redacted) complaints, and can act on them. All bank data is simulated; visitors should not type real details.
 - A restart in the middle of a case leaves it "processing"; after `PIPELINE_STALL_MINUTES` an analyst can escalate it.

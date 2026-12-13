@@ -15,6 +15,7 @@ PORT=${PORT:-18080} CPUS=${CPUS:-0.1} OWNER_ATTRS=${OWNER_ATTRS:-CREATEROLE}
 
 cleanup() {
   local status=$?
+  rm -f "${samples:-}"
   [ "$status" = 0 ] || docker logs --tail 60 "$APP" 2>&1 || true
   [ "${KEEP:-0}" = 1 ] && return
   docker rm -f "$APP" "$STUB" "$DB" >/dev/null 2>&1 || true
@@ -50,15 +51,25 @@ docker run -d --name "$APP" --network "$NET" --memory=512m --memory-swap=512m --
   -e DEMO_ANALYST_USERNAME=demo -e DEMO_ANALYST_PASSWORD_HASH="$hash" \
   -e MANAGER_USERNAME=checker -e MANAGER_PASSWORD_HASH="$hash" "$IMAGE" >/dev/null
 
-wait_up() {  # seconds since $started until /v1/healthz answers; samples process memory meanwhile
-  local anon=0 now
+# Every `docker exec` costs the container about 60 ms of CPU, a large share of 0.1 CPU. So
+# one long-running shell samples process memory ("anon"), instead of an exec per sample.
+samples=$(mktemp)
+sample_memory() {
+  docker exec "$APP" sh -c 'while :; do
+    while read -r key value; do [ "$key" = anon ] && echo "$value"; done </sys/fs/cgroup/memory.stat
+    sleep 2; done' >"$samples" 2>/dev/null &
+}
+
+wait_up() {  # seconds since $started until /v1/healthz answers
+  local up
+  sample_memory
   until curl -fs -m 5 "http://127.0.0.1:$PORT/v1/healthz" >/dev/null 2>&1; do
-    [ "$(docker inspect -f '{{.State.Running}}' "$APP")" = true ] || { docker logs --tail 40 "$APP"; exit 1; }
-    now=$(docker exec "$APP" awk '$1 == "anon" {print int($2 / 1048576)}' /sys/fs/cgroup/memory.stat 2>/dev/null || echo 0)
-    [ "${now:-0}" -gt "$anon" ] && anon=$now
-    sleep 1
+    [ "$(docker inspect -f '{{.State.Running}}' "$APP")" = true ] || exit 1
+    sleep 2
   done
-  echo "$1: up after $(($(date +%s) - started)) s at $CPUS CPU; process memory seen up to $anon MB," \
+  up=$(($(date +%s) - started))
+  echo "$1: up after $up s at $CPUS CPU; process memory seen up to" \
+    "$(awk '$1 > m {m = $1} END {print int(m / 1048576)}' "$samples") MB," \
     "cgroup peak $(($(docker exec "$APP" cat /sys/fs/cgroup/memory.peak) / 1048576)) MB," \
     "OOM kills $(docker exec "$APP" awk '$1 == "oom_kill" {print $2}' /sys/fs/cgroup/memory.events)"
 }
