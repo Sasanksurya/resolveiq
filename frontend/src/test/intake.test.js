@@ -26,7 +26,7 @@ describe("intake function", () => {
     const spy = gateway();
     const res = await call({ headers: { "idempotency-key": "abc-12345", "x-api-key": "from-browser" }, body: { customer_id: 201 } });
     const [url, init] = spy.mock.calls[0];
-    expect(url).toBe("https://resolveiq-api.onrender.com/v1/complaints");
+    expect(url).toBe("https://resolveiq-api-7sgm.onrender.com/v1/complaints");
     expect(init.headers).toEqual({ "content-type": "application/json", "x-api-key": "server-key", "idempotency-key": "abc-12345" });
     expect(init.body).toBe('{"customer_id":201}');
     expect(res.statusCode).toBe(202);
@@ -57,7 +57,7 @@ describe("intake function", () => {
 
   it("is where vercel.json sends the intake routes, and /v1 goes to the Render service", () => {
     const to = Object.fromEntries(vercel.rewrites.map((r) => [r.source, r.destination]));
-    expect(to["/v1/:path*"]).toBe("https://resolveiq-api.onrender.com/v1/:path*");
+    expect(to["/v1/:path*"]).toBe("https://resolveiq-api-7sgm.onrender.com/v1/:path*");
     expect(to["/intake/complaints"]).toBe("/api/intake");
     expect(JSON.stringify(vercel)).not.toContain("BANK_API_KEY");
   });

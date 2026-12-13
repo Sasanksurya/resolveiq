@@ -5,7 +5,7 @@
 //   GET  /intake/customers/N/complaints    -> here (?customer=N) -> GET /v1/customers/N/complaints
 import { randomUUID } from "node:crypto";
 
-const DEFAULT_GATEWAY = "https://resolveiq-api.onrender.com";
+const DEFAULT_GATEWAY = "https://resolveiq-api-7sgm.onrender.com";
 const MAX_BODY = 64 * 1024;
 const TIMEOUT_MS = 55_000; // the gateway may be waking up
 
