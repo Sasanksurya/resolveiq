@@ -183,7 +183,7 @@ GitHub Actions (`.github/workflows/`):
 
 A free public demo: the backend as **one** Render web service (512 MB, 0.1 CPU) plus Render's free Postgres, and the console on Vercel. Local development, CI, compose and Kubernetes are unchanged.
 
-**What differs in the hosted image** ([Dockerfile.render](Dockerfile.render)): the gateway runs the pipeline in-process (no Redis, no worker), the mock bank runs in a thread on localhost, and the same MiniLM embedding and cross-encoder weights run on ONNX Runtime (`ML_BACKEND=onnx`, no torch). The classifier is the same TF-IDF + logistic regression, computed with NumPy. No Ollama, Prefect or MLflow. Notifications are console only, the LLM is Groq only, `/docs` and `/metrics` are off, and `DEMO_MODE=1` caps LLM-using requests per day. These are forced in [app/production.py](services/gateway-api/app/production.py), not just defaulted.
+**What differs in the hosted image** ([Dockerfile.render](Dockerfile.render)): the gateway runs the pipeline in-process (no Redis, no worker), the mock bank runs in a thread on localhost, and the same MiniLM embedding and cross-encoder weights run on ONNX Runtime (`ML_BACKEND=onnx`, no torch). The classifier is the same TF-IDF + logistic regression, computed with NumPy. No Ollama, Prefect or MLflow. Notifications are console only, the LLM is Groq only, `/docs` and `/metrics` are off, and `DEMO_MODE=1` caps LLM-using requests per day. These are forced in [app/production.py](services/gateway-api/app/production.py), not just defaulted. At most two pipeline runs happen at once; further cases wait in an in-process queue, and any still waiting at a restart are queued again.
 
 **Proof it fits:** `scripts/render_check.sh` builds the image, runs it with 512 MB and 0.1 CPU against a throwaway Postgres whose user is not a superuser, and takes one complaint through retrieval, drafting, both approvals and delivery. It makes no live Groq call: a local stand-in answers the real Groq client.
 
@@ -191,13 +191,14 @@ Measured at 0.1 CPU and 512 MB (13 Dec 2026), no out-of-memory kills:
 
 | | Time | Peak memory |
 |---|---|---|
-| First boot, filling an empty database | 5 min | 462 MB (other runs touched 512 MB, mostly file cache) |
-| Cold start, database ready | 42 s | 117 MB |
-| First complaint accepted after that | 25 s | |
-| Pipeline finished, after a login | 35 s later | 290 MB end to end (up to 455 MB when the file cache is counted against the container) |
-| Five complaints at once | | 499 MB, of which 357 MB process memory |
+| First boot on an empty database: health path first answers 200 | 48 s | |
+| First boot: seed finished, ready for requests | 4 min 6 s | 407 MB |
+| Cold start, database ready | 49 s | 117 MB |
+| First complaint accepted after that | 29 s | |
+| Pipeline finished, after a login | 38 s later | 281 MB end to end |
+| Five complaints at once (two run, three wait) | all done in 93 s | 390 MB, of which 338 MB process memory |
 
-Render adds its own time to start a sleeping service, and real Groq calls are slower than the stand-in.
+Totals include file cache the kernel can reclaim, so they vary between runs (up to 512 MB on a first boot in earlier runs). The slowest health check during the seed took 4.8 s, close to Render's 5 s limit ([a deploy is only cancelled after 15 minutes of failed checks](https://render.com/docs/deploys)). `BURST=5 scripts/render_check.sh` repeats all of it. Render adds its own time to start a sleeping service, and real Groq calls are slower than the stand-in.
 
 ### Steps
 
@@ -208,7 +209,7 @@ Render adds its own time to start a sleeping service, and real Groq calls are sl
    ```bash
    openssl rand -hex 32
    ```
-2. **Render:** New > Blueprint > this repository. [render.yaml](render.yaml) creates `resolveiq-api` and `resolveiq-db` and asks for the secrets. Paste hashes as they are, **without quotes**. The first start fills the empty database (mock bank, RBI index, demo cases) before it answers, about 5 minutes at 0.1 CPU. Demo cases are drafted with your Groq key (if it is wrong then, they are left for a human; recreate the database to redo them).
+2. **Render:** New > Blueprint > this repository. [render.yaml](render.yaml) creates `resolveiq-api` and `resolveiq-db` and asks for the secrets. Paste hashes as they are, **without quotes**. The first start fills the empty database (mock bank, RBI index, demo cases) in the background, about 4 minutes at 0.1 CPU: the health check passes as soon as the server listens, and until the seed is done the console shows "Waking up the server…" and other requests get 503. Demo cases are drafted with your Groq key (if it is wrong then, they are left for a human; recreate the database to redo them).
 3. If Render gave the service another URL than `https://resolveiq-api.onrender.com` (the name is taken), put that URL in [frontend/vercel.json](frontend/vercel.json) and in Vercel's `GATEWAY_URL`.
 4. **Vercel:** import the repository, set **Root Directory** to `frontend`, add the variables below, deploy.
 
@@ -250,10 +251,11 @@ No database-role passwords or de-duplication key to set: they are derived from t
 
 ### Limits of the free tiers
 
-- The service sleeps after 15 idle minutes. Waking takes about a minute (42 s of it is this app starting); the console shows "Waking up the server…" and waits. The first complaint after that is slower (about 25 s) while the models load.
+- The service sleeps after 15 idle minutes. Waking takes about a minute or more (49 s of it is this app starting); the console shows "Waking up the server…" and waits. The first complaint after that is slower (about 30 s) while the models load.
 - Render's free Postgres [expires 30 days after creation](https://render.com/docs/free), with 14 days to upgrade before the data is deleted, and has no backups. Recreating it re-seeds itself; visitors' cases are lost.
 - Anyone with the demo login sees every case, including other visitors' (redacted) complaints, and can act on them. All bank data is simulated; visitors should not type real details.
-- A restart in the middle of a case leaves it "processing"; after `PIPELINE_STALL_MINUTES` an analyst can escalate it.
+- A redeploy that changes the SQL, the clauses or the demo cases seeds again in the background: the new instance passes its health check at once, so the console waits until it has finished.
+- A restart in the middle of a case leaves it "processing" (cases still waiting their turn are queued again); after `PIPELINE_STALL_MINUTES` an analyst can escalate it.
 
 ## Status
 

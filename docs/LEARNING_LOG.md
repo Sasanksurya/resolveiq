@@ -841,6 +841,7 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **`config/demo_cases.yaml`:** the six cases the demo starts with, copied from the golden set.
 - **`scripts/seed_render.sh`:** the same database setup, run from your terminal.
 - **`scripts/render_check.sh`, `render_check.py`, `groq_stub.py`:** run the image with Render's limits and measure memory. *Key concepts:* *cgroup* (how Linux counts a container's memory); *stub* (a stand-in server, so a test spends no API quota); *observer effect* (each `docker exec` used about 60 ms of the container's 100 ms CPU per second, so sampling that way made every timing 2-3 times too slow; one long-running sampler fixed it).
+- **Run queue and background seed (`app/runner.py`, `app/main.py`):** production runs two cases at a time, and seeds a new database after the server is listening. *Key concepts:* *bounded concurrency* (a small thread pool with a queue, so waiting cases hold no request thread); *liveness vs readiness* ("the process is up" and "it can serve" are different answers: 200 `starting`, then `ok`).
 - **`frontend/vercel.json`:** sends `/v1/*` to Render, so the browser only talks to one origin. *Key concept:* *rewrite* (a server-side proxy).
 - **`frontend/api/intake.js`:** a *serverless function* that adds the bank API key, so the key never reaches the browser.
 - **`frontend/src/api/wake.ts`** and **`components/WakeBanner.tsx`:** ping the sleeping server until it answers, then send the request once. *Key concept:* *cold start*.
