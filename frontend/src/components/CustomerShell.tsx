@@ -15,7 +15,12 @@ export function CustomerShell() {
           <NavLink to="/cases" className="text-xs text-dim underline">Staff console</NavLink>
         </nav>
       </header>
-      <main className="mx-auto w-full max-w-3xl px-4 py-8"><Outlet /></main>
+      <main className="mx-auto w-full max-w-3xl px-4 py-8">
+        <p role="note" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">
+          Demo - don&apos;t enter real data. Everything here is simulated and can be seen by other visitors.
+        </p>
+        <Outlet />
+      </main>
       <footer className="mx-auto mt-auto w-full max-w-3xl px-4 py-4 text-xs text-muted">
         Demonstration with simulated bank data. If you are not satisfied with your bank's reply, or it has not replied
         within 30 days (longer where RBI, NPCI or card network rules allow more time), you may complain to the RBI

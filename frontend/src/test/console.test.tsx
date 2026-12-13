@@ -110,6 +110,12 @@ describe("approve flow", () => {
 });
 
 describe("file a complaint (customer view)", () => {
+  it.each(["/file", "/helper"])("warns visitors on %s not to enter real data", (path) => {
+    mockFetch({});
+    renderApp(path);
+    expect(screen.getByRole("note")).toHaveTextContent(/don't enter real data/i);
+  });
+
   it("posts through the intake proxy with an Idempotency-Key and never an API key", async () => {
     const spy = mockFetch({ "POST /intake/complaints": () => json({ case_id: "RIQ-10003", status: "received", duplicate_request: false }, 202) });
     renderApp("/file");
