@@ -6,6 +6,7 @@
 #   scripts/render_check.sh          # builds the image first; BUILD=0 to reuse it
 #   CPUS=1 scripts/render_check.sh   # faster, same memory limit
 #   OWNER_ATTRS=NOCREATEROLE ...     # a database user that may not create roles
+#   BURST=5 ...                      # then file 5 complaints at once
 # Everything it creates is named riq-check-* and removed afterwards (KEEP=1 to keep it).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -60,16 +61,26 @@ sample_memory() {
     sleep 2; done' >"$samples" 2>/dev/null &
 }
 
-wait_up() {  # seconds since $started until /v1/healthz answers
-  local up
+# Times the two things that matter on Render: when the health path first answers 200 (the
+# deploy's health check) and when it says "ok" (the console starts sending requests). A check
+# that takes over 5 s after that first 200 counts as missed, as Render would count it.
+wait_up() {  # seconds are since $started
+  local out listening='' missed=0 slowest=0
   sample_memory
-  until curl -fs -m 5 "http://127.0.0.1:$PORT/v1/healthz" >/dev/null 2>&1; do
+  while :; do
+    if out=$(curl -fs -m 5 -w '\n%{time_total}' "http://127.0.0.1:$PORT/v1/healthz" 2>/dev/null); then
+      [ -n "$listening" ] || listening=$(($(date +%s) - started))
+      slowest=$(awk -v a="$slowest" -v b="${out##*$'\n'}" 'BEGIN {print (b > a) ? b : a}')
+      case "$out" in *'"ok"'*) break ;; esac
+    elif [ -n "$listening" ]; then
+      missed=$((missed + 1))
+    fi
     [ "$(docker inspect -f '{{.State.Running}}' "$APP")" = true ] || exit 1
     sleep 2
   done
-  up=$(($(date +%s) - started))
-  echo "$1: up after $up s at $CPUS CPU; process memory seen up to" \
-    "$(awk '$1 > m {m = $1} END {print int(m / 1048576)}' "$samples") MB," \
+  echo "$1: health first 200 after $listening s, ready after $(($(date +%s) - started)) s at $CPUS CPU;" \
+    "slowest health check $slowest s, missed $missed"
+  echo "$1: process memory seen up to $(awk '$1 > m {m = $1} END {print int(m / 1048576)}' "$samples") MB," \
     "cgroup peak $(($(docker exec "$APP" cat /sys/fs/cgroup/memory.peak) / 1048576)) MB," \
     "OOM kills $(docker exec "$APP" awk '$1 == "oom_kill" {print $2}' /sys/fs/cgroup/memory.events)"
 }

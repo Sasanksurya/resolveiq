@@ -35,9 +35,12 @@ def load(root: Path = ROOT) -> FastAPI:
         sys.modules.update(ours)
 
 
-def start(port: int, timeout_s: float = 120) -> uvicorn.Server:
-    """Serve on 127.0.0.1:port in a daemon thread; returns once it accepts requests."""
-    server = uvicorn.Server(uvicorn.Config(load(), host="127.0.0.1", port=port, log_config=None,
+def start(port: int, timeout_s: float = 120, app: FastAPI | None = None) -> uvicorn.Server:
+    """Serve on 127.0.0.1:port in a daemon thread; returns once it accepts requests.
+
+    Pass `app` (from load()) to serve from a background thread: load() swaps modules in
+    sys.modules, so call it before any other thread is importing."""
+    server = uvicorn.Server(uvicorn.Config(app or load(), host="127.0.0.1", port=port, log_config=None,
                                            access_log=False))
     threading.Thread(target=server.run, name="mock-bank", daemon=True).start()
     deadline = time.monotonic() + timeout_s

@@ -24,13 +24,15 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import threading
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import date
 from typing import Annotated
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from riq_pipeline import guardrails
 from riq_pipeline.dedup_facts import extract_facts
 from riq_pipeline.guardrails import DraftFacts
@@ -64,9 +66,11 @@ from app.models import (
 )
 from app.observability import COMPLAINTS, HEADER, instrument, register_ops_gauges
 from app.outbox_loop import start_outbox_loop
-from app.runner import NotWaiting, Pipeline
+from app.runner import NotWaiting, Pipeline, RunQueue
 
 log = logging.getLogger(__name__)
+PRODUCTION_PIPELINE_RUNS = 2  # each run holds a case's working memory, and there are 512 MB
+STARTING = "the server is starting up (preparing the demo data); try again in a few minutes"
 
 
 def _api_key_or_ip(request: Request) -> str:
@@ -133,44 +137,81 @@ def warm_up_redaction() -> None:
     redact("warm up")
 
 
+def exit_after_failed_start() -> None:
+    """The background start-up failed. Exit, so the host restarts the service; staying up
+    would pass health checks while never being able to answer."""
+    os._exit(1)
+
+
 def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline,
-               queue_factory=build_queue) -> FastAPI:
+               queue_factory=build_queue, prepare: Callable[[], None] | None = None) -> FastAPI:
+    """`prepare` (the hosted first boot) seeds the database. It then runs in the background
+    once the server is listening: /v1/healthz answers "starting", other routes answer 503."""
     settings = settings or get_settings()
     limiter = Limiter(key_func=_api_key_or_ip)
     cap = DailyCap(settings.demo_daily_cap)
+
+    ready = threading.Event()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         from langgraph.checkpoint.postgres import PostgresSaver
 
-        pool, cp_pool = make_pool(settings.app_database_url), make_checkpointer_pool(settings.app_database_url)
-        pool.open(wait=True, timeout=30)
-        cp_pool.open(wait=True, timeout=30)
-        stop_outbox = None
-        try:
+        closers: list[Callable[[], None]] = []
+
+        def connect() -> None:
+            pool, cp_pool = make_pool(settings.app_database_url), make_checkpointer_pool(settings.app_database_url)
+            for each in (pool, cp_pool):
+                each.open(wait=True, timeout=30)
+                closers.append(each.close)
             app.state.repo = CaseRepo(pool)
             app.state.pipeline = pipeline_factory(settings, app.state.repo, PostgresSaver(cp_pool))
             app.state.queue = queue_factory(settings)
             register_ops_gauges(app.state.repo, app.state.queue)
             if settings.production and app.state.queue is None:
-                stop_outbox = start_outbox_loop(app.state.repo)
+                closers.append(start_outbox_loop(app.state.repo))
+                app.state.runs = RunQueue(PRODUCTION_PIPELINE_RUNS)
+                closers.append(app.state.runs.close)
+                for case_id in app.state.repo.unstarted():  # were still waiting when we last stopped
+                    app.state.runs.submit(app.state.pipeline.start_waiting, case_id)
             if settings.production:
                 threading.Thread(target=warm_up_redaction, name="warm-up", daemon=True).start()
+            ready.set()
+
+        def prepare_then_connect() -> None:
+            try:
+                prepare()
+                connect()
+            except Exception:  # noqa: BLE001 - whatever it was, this process can't serve
+                log.exception("start-up failed; exiting so the service is restarted")
+                exit_after_failed_start()
+
+        try:
+            if prepare is None:
+                connect()
+            else:
+                threading.Thread(target=prepare_then_connect, name="prepare", daemon=True).start()
             yield
         finally:
-            if stop_outbox:
-                stop_outbox()
-            cp_pool.close()
-            pool.close()
+            for close in reversed(closers):
+                close()
 
     hidden = {"docs_url": None, "redoc_url": None, "openapi_url": None} if settings.production else {}
     app = FastAPI(title="ResolveIQ Gateway", version="0.1.0", lifespan=lifespan, **hidden,
                   description="Complaint intake for banks, and the analyst case API. Simulated data only.")
     app.state.settings = settings
     app.state.queue = None
+    app.state.runs = None  # production: the queue that limits concurrent pipeline runs
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
     instrument(app, "gateway-api", expose_metrics=not settings.production)  # request metrics, X-Correlation-ID
+
+    if prepare is not None:
+        @app.middleware("http")
+        async def not_ready(request: Request, call_next):
+            if ready.is_set() or request.url.path == "/v1/healthz":
+                return await call_next(request)
+            return JSONResponse({"detail": STARTING}, status.HTTP_503_SERVICE_UNAVAILABLE, {"Retry-After": "30"})
 
     def repo_of(request: Request) -> CaseRepo:
         return request.app.state.repo
@@ -188,7 +229,8 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
 
     @app.get("/v1/healthz", include_in_schema=False)
     def healthz() -> dict:
-        return {"status": "ok"}  # the process is up; deliberately no database call
+        # 200 as soon as the process serves; deliberately no database call. The console waits for "ok".
+        return {"status": "ok" if prepare is None or ready.is_set() else "starting"}
 
     # ---------- bank side ----------
 
@@ -219,9 +261,13 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
                 return ComplaintAccepted(case_id=case_id, status="received")
             except Exception:  # noqa: BLE001 - Redis down: don't lose the case, run it in-process
                 log.exception("enqueue failed for %s; running in-process", case_id)
-        case = repo.get(case_id)
-        background.add_task(pipeline_of(request).start, case_id, body.customer_id, body.txn_ref, redacted.text,
-                            case["created_at"].isoformat(), facts.model_dump())
+        runs = request.app.state.runs
+        if runs is not None:
+            runs.submit(pipeline_of(request).start_waiting, case_id)
+        else:
+            case = repo.get(case_id)
+            background.add_task(pipeline_of(request).start, case_id, body.customer_id, body.txn_ref, redacted.text,
+                                case["created_at"].isoformat(), facts.model_dump())
         return ComplaintAccepted(case_id=case_id, status="received")
 
     @app.get("/v1/complaints/{case_id}/status", response_model=CaseStatus)

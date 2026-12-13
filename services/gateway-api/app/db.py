@@ -252,6 +252,12 @@ class CaseRepo:
             return conn.execute(f"SELECT {LIST_COLUMNS} FROM riq.cases ORDER BY created_at DESC LIMIT %s",
                                 (limit,)).fetchall()
 
+    def unstarted(self) -> list[str]:
+        """Cases filed but not yet picked up by the pipeline, oldest first."""
+        with self.pool.connection() as conn:
+            rows = conn.execute("SELECT case_id FROM riq.cases WHERE status = 'received' ORDER BY created_at").fetchall()
+        return [r["case_id"] for r in rows]
+
     def earlier_cases(self, customer_id: int, exclude_case_id: str) -> list[CaseRef]:
         with self.pool.connection() as conn:
             rows = conn.execute("SELECT case_id, customer_id, txn_refs, created_at, embedding, dedup_facts FROM riq.cases "

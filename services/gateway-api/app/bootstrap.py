@@ -1,6 +1,6 @@
 """Make a database ready for the hosted demo. Safe to run any number of times.
 
-    python -m app.bootstrap            # uses DATABASE_URL (admin); also run by app.render
+    python -m app.bootstrap            # uses DATABASE_URL (admin); app.render runs it in a thread
 
 1. If nothing has changed since the last completed run (a fingerprint of the SQL, the
    clauses and the role passwords), stop there. That keeps a cold start short.
@@ -19,6 +19,7 @@ import logging
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import psycopg
@@ -144,7 +145,7 @@ def approve_if_expected(pipeline, case: dict, expected: dict) -> bool:
     return True
 
 
-def seed_demo_cases(admin_url: str) -> None:
+def seed_demo_cases(admin_url: str, serve_bank: Callable[[], object] | None = None) -> None:
     from langgraph.checkpoint.postgres import PostgresSaver
 
     from app import mock_bank
@@ -155,7 +156,11 @@ def seed_demo_cases(admin_url: str) -> None:
     with psycopg.connect(admin_url, autocommit=True) as conn:
         if conn.execute("SELECT NOT EXISTS (SELECT 1 FROM riq.cases)").fetchone()[0]:
             conn.execute("SELECT setval('riq.case_seq', 10001, true)")  # first demo case is RIQ-10002
-    server = mock_bank.start(production.MOCK_BANK_PORT)
+    server = None
+    if serve_bank:
+        serve_bank()  # the server's own mock bank, which stays up
+    else:
+        server = mock_bank.start(production.MOCK_BANK_PORT)
     try:
         with make_pool(url) as pool, make_checkpointer_pool(url) as cp_pool:
             pool.open(wait=True, timeout=30)
@@ -164,7 +169,8 @@ def seed_demo_cases(admin_url: str) -> None:
             pipeline = build_pipeline(None, repo, PostgresSaver(cp_pool))
             log.info("demo cases created: %d", create_demo_cases(repo, pipeline, demo_cases()))
     finally:
-        server.should_exit = True
+        if server:
+            server.should_exit = True
 
 
 def up_to_date(admin_url: str) -> bool:
@@ -172,8 +178,10 @@ def up_to_date(admin_url: str) -> bool:
         return stored_fingerprint(conn) == fingerprint()
 
 
-def bootstrap(admin_url: str) -> str:
-    """Returns 'up_to_date', 'done', or 'done_without_demo_cases' (no GROQ_API_KEY)."""
+def bootstrap(admin_url: str, serve_bank: Callable[[], object] | None = None) -> str:
+    """Returns 'up_to_date', 'done', or 'done_without_demo_cases' (no GROQ_API_KEY).
+
+    Inside the server, `serve_bank` starts its mock bank once the bank's data exists."""
     want = fingerprint()
     with psycopg.connect(admin_url, autocommit=True) as conn:
         if stored_fingerprint(conn) == want:
@@ -188,7 +196,7 @@ def bootstrap(admin_url: str) -> str:
         if not os.environ.get("GROQ_API_KEY", "").strip():
             log.warning("GROQ_API_KEY is not set: demo cases skipped (the server creates them)")
             return "done_without_demo_cases"
-        seed_demo_cases(admin_url)
+        seed_demo_cases(admin_url, serve_bank)
         store_fingerprint(conn, want)
     return "done"
 

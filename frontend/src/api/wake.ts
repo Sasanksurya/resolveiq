@@ -7,7 +7,7 @@ export const wakeConfig = {
   slowAfterMs: 2_000,
   retryMs: 3_000,
   pingTimeoutMs: 10_000,
-  giveUpMs: 240_000,
+  giveUpMs: 480_000, // the first start of a new database takes about 5 minutes
 };
 
 let waking = false;

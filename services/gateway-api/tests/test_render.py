@@ -5,15 +5,18 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
 
 import pytest
 from app import bootstrap, mock_bank, production
 from app.auth import hash_password
 from app.config import get_settings
 from app.db import CaseRepo, make_checkpointer_pool, make_pool
+from app.main import create_app
 from app.migrate import ensure_role
 from app.outbox_loop import start_outbox_loop
 from app.runner import Pipeline
+from fastapi.testclient import TestClient
 from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg.conninfo import conninfo_to_dict
 from riq_pipeline.llm import LLMFailed
@@ -230,3 +233,104 @@ def test_outbox_loop_runs_and_stops_and_survives_errors() -> None:
 
 def test_owner_without_createrole_keeps_its_own_role(db) -> None:
     ensure_role(db, db.info.user, "ignored")  # ALTER ROLE on itself would be refused on such a host
+
+
+# ---------- at most two pipeline runs, and a first boot that serves while it seeds ----------
+
+
+class SlowRuns:
+    """Stands in for Pipeline.start: holds each run until released, and counts them."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.release, self.lock = threading.Event(), threading.Lock()
+        self.active, self.most, self.started = 0, 0, []
+        monkeypatch.setattr("app.main.start_outbox_loop", lambda repo: lambda: None)
+        monkeypatch.setattr("app.main.warm_up_redaction", lambda: None)
+        fake = self
+
+        def start(pipeline, case_id, *args) -> None:
+            with fake.lock:
+                fake.started.append(case_id)
+                fake.active += 1
+                fake.most = max(fake.most, fake.active)
+            fake.release.wait(30)
+            pipeline.repo.record(case_id, "test_run", {"status": "needs_human"})
+            with fake.lock:
+                fake.active -= 1
+
+        monkeypatch.setattr(Pipeline, "start", start)
+
+
+def wait_for(condition) -> None:
+    deadline = time.monotonic() + 20
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.02)
+
+
+def test_production_runs_two_cases_at_a_time_and_drops_none(db, test_db, monkeypatch) -> None:
+    runs = SlowRuns(monkeypatch)
+    with make_client(test_db, production=True) as client:
+        ids = [file(client, key=f"limit-{i:04d}").json()["case_id"] for i in range(5)]
+        wait_for(lambda: runs.active == 2)
+        time.sleep(0.2)
+        assert runs.started == ids[:2]  # the other three wait their turn, in filing order
+        assert client.get("/health").status_code == 200  # and requests are still served
+        runs.release.set()
+        wait_for(lambda: len(runs.started) == 5 and runs.active == 0)
+    assert sorted(runs.started) == ids and runs.most == 2
+
+
+def test_cases_still_waiting_at_shutdown_run_after_the_restart(db, test_db, monkeypatch) -> None:
+    runs = SlowRuns(monkeypatch)
+    with make_client(test_db, production=True) as client:
+        ids = [file(client, key=f"restart-{i:04d}").json()["case_id"] for i in range(4)]
+        wait_for(lambda: runs.active == 2)
+        threading.Timer(0.5, runs.release.set).start()  # shutdown waits for the two that started
+    assert runs.started == ids[:2]
+    with make_client(test_db, production=True):
+        wait_for(lambda: len(runs.started) == 4 and runs.active == 0)
+    assert sorted(runs.started) == ids  # each exactly once
+
+
+def test_a_case_dealt_with_while_it_waited_is_not_run(repo_and_pipeline, monkeypatch) -> None:
+    repo, pipeline = repo_and_pipeline
+    case_id, _ = repo.create_case("bank", "waited-0001", "digest", 201, None, "text", {}, {})
+    repo.record(case_id, "escalated", {"status": "escalated"})
+    monkeypatch.setattr(pipeline, "start", lambda *args: pytest.fail("ran an escalated case"))
+    pipeline.start_waiting(case_id)
+
+
+def seeding_client(test_db: str, prepare) -> TestClient:
+    def factory(settings, repo, checkpointer):
+        return Pipeline(repo, FakeBank(), FakeML(), FakeLLM(), checkpointer)
+
+    return TestClient(create_app(settings_for(test_db, production=True), factory, prepare=prepare))
+
+
+def test_server_answers_health_while_the_first_boot_seeds(db, test_db, monkeypatch) -> None:
+    runs = SlowRuns(monkeypatch)
+    runs.release.set()
+    seeded = threading.Event()
+    with seeding_client(test_db, lambda: seeded.wait(30)) as client:
+        health = client.get("/v1/healthz")
+        assert health.status_code == 200 and health.json() == {"status": "starting"}
+        for response in (client.get("/health"), client.get("/v1/cases"), file(client, key="too-early-01"),
+                         client.post("/v1/auth/login", json={"username": "asha", "password": PASSWORD})):
+            assert response.status_code == 503 and response.headers["Retry-After"] == "30"
+        seeded.set()
+        wait_for(lambda: client.get("/v1/healthz").json() == {"status": "ok"})
+        assert file(client, key="after-seed-01").status_code == 202
+
+
+def test_a_failed_first_boot_exits_so_the_host_restarts_it(db, test_db, monkeypatch) -> None:
+    exited = threading.Event()
+    monkeypatch.setattr("app.main.exit_after_failed_start", exited.set)
+
+    def prepare() -> None:
+        raise RuntimeError("the database went away")
+
+    with seeding_client(test_db, prepare) as client:
+        assert exited.wait(10)
+        assert client.get("/v1/healthz").json() == {"status": "starting"}
+

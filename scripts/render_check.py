@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
@@ -101,6 +103,35 @@ for path in ("/docs", "/openapi.json", "/metrics"):
     code = http.get(path).status_code
     print(f"{path:<28} HTTP {code}")
     expect(code == 404, f"{path} is off")
+
+
+
+def file_one(i: int) -> str:
+    text = (f"Complaint {i}: on {10 + i} Nov 2026 my UPI payment of Rs {900 + i} was debited but the shop never "
+            "received it. Please reverse it. ") * 3
+    response = http.post("/v1/complaints", headers={"X-API-Key": bank_key, "Idempotency-Key": str(uuid.uuid4())},
+                         json={"customer_id": 201, "text": text})
+    response.raise_for_status()
+    return response.json()["case_id"]
+
+
+burst = int(os.environ.get("BURST") or 0)
+if burst:
+    print(f"before the burst: peak {mb(memory('memory.peak'))}")
+    t, most_processing = time.monotonic(), 0
+    with ThreadPoolExecutor(burst) as pool:
+        ids = set(pool.map(file_one, range(burst)))
+    while True:
+        states = [c["status"] for c in http.get("/v1/cases?limit=50", headers=auth).json() if c["case_id"] in ids]
+        most_processing = max(most_processing, states.count("processing"))
+        if len(states) == burst and not {"received", "processing"} & set(states):
+            break
+        if time.monotonic() - t > 900:
+            raise SystemExit(f"the burst did not finish: {states}")
+        time.sleep(2)
+    print(f"{burst} complaints at once        all processed after {time.monotonic() - t:.1f} s: {sorted(set(states))}; "
+          f"at most {most_processing} seen processing together")
+    expect(most_processing <= 2, "at most two pipeline runs at once")
 
 events = dict(line.split() for line in memory("memory.events").splitlines())
 stat = dict(line.split() for line in memory("memory.stat").splitlines())
