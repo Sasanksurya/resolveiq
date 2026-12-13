@@ -1,4 +1,8 @@
-"""HTTP client for ml-service (/classify, /embed, /rerank), with timeouts and one typed error."""
+"""HTTP client for ml-service (/classify, /embed, /rerank), with timeouts and one typed error.
+
+With ML_BACKEND=onnx, from_env() returns onnx_ml.LocalML instead: the same three
+methods, run in this process (the single production container).
+"""
 
 from __future__ import annotations
 
@@ -49,6 +53,13 @@ class MLClient:
     @classmethod
     def from_env(cls) -> MLClient:
         load_env()
+        backend = os.environ.get("ML_BACKEND", "").strip().lower() or "service"
+        if backend == "onnx":
+            from riq_pipeline.onnx_ml import LocalML  # late import: onnx_ml imports this module
+
+            return LocalML.from_env()
+        if backend != "service":
+            raise RuntimeError(f"ML_BACKEND must be 'service' or 'onnx', not {backend!r}")
         url = os.environ.get("ML_SERVICE_URL", "").strip()
         if not url:
             raise RuntimeError("ML_SERVICE_URL is not set (see .env.example)")
