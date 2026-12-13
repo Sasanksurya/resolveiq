@@ -5,14 +5,17 @@
 #
 #   scripts/render_check.sh          # builds the image first; BUILD=0 to reuse it
 #   CPUS=1 scripts/render_check.sh   # faster, same memory limit
+#   OWNER_ATTRS=NOCREATEROLE ...     # a database user that may not create roles
 # Everything it creates is named riq-check-* and removed afterwards (KEEP=1 to keep it).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 IMAGE=resolveiq-render:local NET=riq-check-net DB=riq-check-db STUB=riq-check-groq APP=riq-check-api
-PORT=${PORT:-18080} CPUS=${CPUS:-0.1}
+PORT=${PORT:-18080} CPUS=${CPUS:-0.1} OWNER_ATTRS=${OWNER_ATTRS:-CREATEROLE}
 
 cleanup() {
+  local status=$?
+  [ "$status" = 0 ] || docker logs --tail 60 "$APP" 2>&1 || true
   [ "${KEEP:-0}" = 1 ] && return
   docker rm -f "$APP" "$STUB" "$DB" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
@@ -25,9 +28,9 @@ docker network create "$NET" >/dev/null 2>&1 || true
 pg_password=$(openssl rand -hex 16)
 docker run -d --name "$DB" --network "$NET" -e POSTGRES_PASSWORD="$(openssl rand -hex 16)" pgvector/pgvector:pg17 >/dev/null
 until docker exec "$DB" pg_isready -h 127.0.0.1 -q; do sleep 1; done
-# Like a hosted database: an owner that may create roles and extensions, but no superuser.
+# Like a hosted database: an owner that is no superuser; the extension already exists.
 docker exec -i "$DB" psql -q -v ON_ERROR_STOP=1 -U postgres <<SQL
-CREATE ROLE resolveiq LOGIN CREATEROLE PASSWORD '$pg_password';
+CREATE ROLE resolveiq LOGIN $OWNER_ATTRS PASSWORD '$pg_password';
 CREATE DATABASE resolveiq OWNER resolveiq;
 \c resolveiq
 CREATE EXTENSION vector;

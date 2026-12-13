@@ -29,6 +29,7 @@ import threading
 import unicodedata
 from collections import Counter
 from collections.abc import Sequence
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -179,7 +180,7 @@ class LocalML:
         if not folder:
             raise RuntimeError("ONNX_MODEL_DIR is not set (ML_BACKEND=onnx; see scripts/fetch_onnx_models.py)")
         category_map = Path(os.environ.get("CATEGORY_MAP_PATH") or CATEGORY_MAP)
-        return cls(Path(folder), category_map, os.environ.get("CLASSIFIER_MODEL_VERSION") or None)
+        return _shared(cls, Path(folder), category_map, os.environ.get("CLASSIFIER_MODEL_VERSION") or None)
 
     def close(self) -> None:
         self._models.clear()
@@ -233,3 +234,9 @@ class LocalML:
         except Exception as exc:  # noqa: BLE001
             raise MLServiceError(f"local rerank failed: {exc}") from exc
         return scores
+
+
+@lru_cache(maxsize=1)
+def _shared(cls: type[LocalML], model_dir: Path, category_map: Path, version: str | None) -> LocalML:
+    """One client per process: a second one would load its own copy of the models."""
+    return cls(model_dir, category_map, version)

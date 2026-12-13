@@ -75,3 +75,9 @@ def test_ml_backend_selects_the_client(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("ML_BACKEND", "torch")
     with pytest.raises(RuntimeError, match="ML_BACKEND"):
         MLClient.from_env()
+
+
+def test_one_client_per_process_so_models_load_once(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("ML_BACKEND", "onnx")
+    monkeypatch.setenv("ONNX_MODEL_DIR", str(tmp_path))
+    assert MLClient.from_env() is MLClient.from_env()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -24,6 +25,21 @@ def mb(value: str | int) -> str:
 
 
 failures: list[str] = []
+process_peak = 0  # highest "anon" seen: memory the kernel can't take back, unlike file cache
+
+
+def sample_process_memory() -> None:
+    global process_peak
+    while True:
+        try:
+            stat = dict(line.split() for line in memory("memory.stat").splitlines())
+        except subprocess.CalledProcessError:
+            return
+        process_peak = max(process_peak, int(stat["anon"]))
+        time.sleep(1)
+
+
+threading.Thread(target=sample_process_memory, daemon=True).start()
 
 
 def expect(passed: object, what: str) -> None:
@@ -89,6 +105,7 @@ for path in ("/docs", "/openapi.json", "/metrics"):
 events = dict(line.split() for line in memory("memory.events").splitlines())
 stat = dict(line.split() for line in memory("memory.stat").splitlines())
 print(f"\nPEAK memory (cgroup)         {mb(memory('memory.peak'))} of 512 MB")
+print(f"peak process memory seen     {mb(process_peak)} (the rest is file cache the kernel can drop)")
 print(f"now: {mb(memory('memory.current'))} (process memory {mb(stat['anon'])}, file cache {mb(stat['file'])})")
 print(f"times the limit was hit: {events['max']}, out-of-memory kills: {events['oom_kill']}")
 expect(events["oom_kill"] == "0", "no out-of-memory kill")

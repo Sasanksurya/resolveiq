@@ -25,7 +25,10 @@ def main() -> None:
     from app import mock_bank
 
     mock_bank.start(production.MOCK_BANK_PORT)
-    uvicorn.run("app.server:app", host="0.0.0.0", port=int(os.environ.get("PORT") or 8000), workers=1)
+    # Keep-alive longer than uvicorn's 5 s: on 0.1 CPU the event loop can stall that long,
+    # and the proxy in front then reuses a connection that is just being closed.
+    uvicorn.run("app.server:app", host="0.0.0.0", port=int(os.environ.get("PORT") or 8000), workers=1,
+                timeout_keep_alive=75)
 
 
 if __name__ == "__main__":

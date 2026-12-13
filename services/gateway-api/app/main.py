@@ -127,6 +127,12 @@ class DailyCap:
                 self.asking -= 1
 
 
+def warm_up_redaction() -> None:
+    """Load Presidio and spaCy in the background, so the first complaint after a cold
+    start doesn't wait for them (the better part of a minute on 0.1 CPU)."""
+    redact("warm up")
+
+
 def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline,
                queue_factory=build_queue) -> FastAPI:
     settings = settings or get_settings()
@@ -148,6 +154,8 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
             register_ops_gauges(app.state.repo, app.state.queue)
             if settings.production and app.state.queue is None:
                 stop_outbox = start_outbox_loop(app.state.repo)
+            if settings.production:
+                threading.Thread(target=warm_up_redaction, name="warm-up", daemon=True).start()
             yield
         finally:
             if stop_outbox:

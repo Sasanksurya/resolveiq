@@ -97,6 +97,19 @@ def test_production_hides_docs_and_metrics(db, test_db, monkeypatch) -> None:
         assert client.get("/v1/healthz").status_code == 200
 
 
+def test_production_warms_up_redaction_without_holding_up_startup(db, test_db, monkeypatch) -> None:
+    started, release = threading.Event(), threading.Event()
+
+    def slow_warm_up() -> None:
+        started.set()
+        release.wait(30)
+
+    monkeypatch.setattr("app.main.warm_up_redaction", slow_warm_up)
+    with make_client(test_db, production=True) as client:
+        assert started.wait(5) and client.get("/v1/healthz").status_code == 200
+        release.set()
+
+
 def test_docs_and_metrics_stay_on_outside_production(client) -> None:
     assert client.get("/docs").status_code == 200 and client.get("/metrics").status_code == 200
 
