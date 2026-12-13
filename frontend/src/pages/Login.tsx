@@ -12,6 +12,10 @@ export function Login() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // A login published on purpose for visitors of the hosted demo (not a secret).
+  const demoUser: string | undefined = import.meta.env.VITE_DEMO_ANALYST_USERNAME;
+  const demoPassword: string | undefined = import.meta.env.VITE_DEMO_ANALYST_PASSWORD;
+
   if (session) return <Navigate to={from} replace />;
 
   async function submit(event: FormEvent) {
@@ -22,7 +26,10 @@ export function Login() {
       await login(username, password);
       navigate(from, { replace: true });
     } catch (err) {
-      setError(err instanceof ApiError && err.status === 429 ? "Too many attempts. Wait a minute." : "Wrong username or password.");
+      const status = err instanceof ApiError ? err.status : 0;
+      setError(status === 429 ? "Too many attempts. Wait a minute."
+        : status === 401 ? "Wrong username or password."
+        : "Could not reach the server. Try again in a moment.");
     } finally {
       setBusy(false);
     }
@@ -32,6 +39,16 @@ export function Login() {
     <main className="mx-auto mt-24 max-w-sm px-4">
       <h1 className="mb-1 font-serif text-4xl">ResolveIQ</h1>
       <p className="mb-6 text-sm text-slate-500">Analyst console. Simulated bank data only.</p>
+      {demoUser && demoPassword && (
+        <div className="card mb-4 text-sm">
+          <p className="font-semibold">Just visiting? Use the demo analyst login</p>
+          <p className="mt-1">Username <span className="font-mono">{demoUser}</span> · Password <span className="font-mono">{demoPassword}</span></p>
+          <button type="button" className="mt-2 font-semibold text-blue-900 underline"
+                  onClick={() => { setUsername(demoUser); setPassword(demoPassword); }}>
+            Fill it in
+          </button>
+        </div>
+      )}
       <form onSubmit={submit} className="card space-y-4 !p-6">
         <label className="block text-sm">
           Username

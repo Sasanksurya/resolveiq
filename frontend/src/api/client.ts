@@ -4,6 +4,7 @@
 // Money arrives as decimal strings ("12000.00") and is shown as-is. Nothing in the
 // console parses, adds or rounds money: code on the server already computed it.
 import type { components } from "./schema";
+import { ensureAwake, markAnswered, markAsleep, wakeConfig } from "./wake";
 
 type Schemas = components["schemas"];
 export type CaseSummary = Schemas["CaseSummary"];
@@ -51,23 +52,41 @@ export function setUnauthorizedHandler(handler: () => void): void {
 }
 
 type Init = RequestInit & { token?: string; timeoutMs?: number };
+const GATEWAY_DOWN = [502, 503, 504];
 
 async function request<T>(path: string, init: Init = {}): Promise<T> {
   const { token, headers, timeoutMs = TIMEOUT_MS, ...rest } = init;
-  const response = await fetch(path, {
-    ...rest,
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: {
-      ...(rest.body ? { "Content-Type": "application/json" } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...headers,
-    },
-  }).catch((error: unknown) => {
-    if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
-      throw new ApiError(0, TIMED_OUT);
-    }
-    throw error;
+  const send = () =>
+    fetch(path, {
+      ...rest,
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        ...(rest.body ? { "Content-Type": "application/json" } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...headers,
+      },
+    }).catch((error: unknown) => {
+      if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
+        throw new ApiError(0, TIMED_OUT);
+      }
+      markAsleep();
+      throw error;
+    });
+  await ensureAwake();
+  const read = !rest.method || rest.method === "GET";
+  let response = await send().catch((error: unknown) => {
+    if (error instanceof ApiError || !read || !wakeConfig.enabled) throw error;
+    return null;
   });
+  if (response === null || GATEWAY_DOWN.includes(response.status)) {
+    markAsleep();
+    if (read && wakeConfig.enabled) {
+      await ensureAwake(); // only reads are sent again: repeating a POST could apply it twice
+      response = await send();
+    }
+  }
+  if (response === null) throw new TypeError("the server is unreachable");
+  if (!GATEWAY_DOWN.includes(response.status)) markAnswered();
   const body = response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) {
     if (response.status === 401 && token) onUnauthorized();
@@ -78,7 +97,7 @@ async function request<T>(path: string, init: Init = {}): Promise<T> {
 
 export const api = {
   login: (username: string, password: string) =>
-    request<Token>("/v1/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
+    request<Token>("/v1/auth/login", { method: "POST", timeoutMs: SLOW_TIMEOUT_MS, body: JSON.stringify({ username, password }) }),
 
   listCases: (token: string, status?: CaseStatus) =>
     request<CaseSummary[]>(`/v1/cases${status ? `?status=${status}` : ""}`, { token }),
@@ -134,6 +153,7 @@ export const api = {
   fileComplaint: (complaint: ComplaintIn, idempotencyKey: string) =>
     request<ComplaintAccepted>("/intake/complaints", {
       method: "POST",
+      timeoutMs: SLOW_TIMEOUT_MS,
       body: JSON.stringify(complaint),
       headers: { "Idempotency-Key": idempotencyKey },
     }),

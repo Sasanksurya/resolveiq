@@ -70,7 +70,8 @@ export function FileComplaint() {
         </label>
         {error && (
           <p role="alert" className="text-sm text-rose-700">
-            {error.status === 409 ? "This complaint was already sent with different details." : `Could not send (${error.status}).`}
+            {error.status === 409 ? "This complaint was already sent with different details."
+              : error.status === 429 ? `Not sent: ${String(error.detail)}.` : `Could not send (${error.status}).`}
           </p>
         )}
         <button className="btn-dark" disabled={file.isPending}>
