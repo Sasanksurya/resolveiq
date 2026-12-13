@@ -179,9 +179,73 @@ GitHub Actions (`.github/workflows/`):
 - **`llm-eval.yml`** runs only on pull requests that change pipeline or prompt code. It scores the 30-case subset, calling the main Groq model only for cache misses. It needs the `GROQ_API_KEY` repo secret and skips without it.
 - The classifier comes from the [`classifier-v2` release](https://github.com/Sasanksurya/resolveiq/releases/tag/classifier-v2). `scripts/fetch_model.sh` downloads it and checks its SHA-256 against `config/classifier_model.sha256`.
 
+## Deploy
+
+A free public demo: the backend as **one** Render web service (512 MB, 0.1 CPU) plus Render's free Postgres, and the console on Vercel. Local development, CI, compose and Kubernetes are unchanged.
+
+**What differs in the hosted image** ([Dockerfile.render](Dockerfile.render)): the gateway runs the pipeline in-process (no Redis, no worker), the mock bank runs in a thread on localhost, and the same MiniLM embedding and cross-encoder weights run on ONNX Runtime (`ML_BACKEND=onnx`, no torch). The classifier is the same TF-IDF + logistic regression, computed with NumPy. No Ollama, Prefect or MLflow. Notifications are console only, the LLM is Groq only, `/docs` and `/metrics` are off, and `DEMO_MODE=1` caps LLM-using requests per day. These are forced in [app/production.py](services/gateway-api/app/production.py), not just defaulted.
+
+**Proof it fits:** `scripts/render_check.sh` builds the image, runs it with 512 MB and 0.1 CPU against a throwaway Postgres whose user is not a superuser, and takes one complaint through retrieval, drafting, both approvals and delivery. It makes no live Groq call: a local stand-in answers the real Groq client.
+
+### Steps
+
+1. **Make the values** on your machine. Two password hashes (your private login, and the one you will publish), and two random strings:
+   ```bash
+   cd services/gateway-api && uv run python -m app.hash_password
+   ```
+   ```bash
+   openssl rand -hex 32
+   ```
+2. **Render:** New > Blueprint > this repository. [render.yaml](render.yaml) creates `resolveiq-api` and `resolveiq-db` and asks for the secrets. Paste hashes as they are, **without quotes**. The first start fills the empty database (mock bank, RBI index, demo cases) before it answers, about 6 minutes at 0.1 CPU. Demo cases are drafted with your Groq key (if it is wrong then, they are left for a human; recreate the database to redo them).
+3. If Render gave the service another URL than `https://resolveiq-api.onrender.com` (the name is taken), put that URL in [frontend/vercel.json](frontend/vercel.json) and in Vercel's `GATEWAY_URL`.
+4. **Vercel:** import the repository, set **Root Directory** to `frontend`, add the variables below, deploy.
+
+To fill or refresh the database from your own terminal instead (safe to run twice; the URL is never printed):
+
+```bash
+export DATABASE_URL='<Render > resolveiq-db > External Database URL>'
+scripts/seed_render.sh
+```
+
+### Environment variables (names only)
+
+**Render** (`resolveiq-api`):
+
+| Name | Secret | Notes |
+|---|---|---|
+| `DATABASE_URL` | yes | wired from `resolveiq-db` by the Blueprint |
+| `GROQ_API_KEY` | yes | |
+| `BANK_API_KEY` | yes | same value as on Vercel |
+| `JWT_SECRET` | yes | at least 32 characters |
+| `ANALYST_USERNAME` | no | your private login |
+| `ANALYST_PASSWORD_HASH` | yes | |
+| `DEMO_ANALYST_USERNAME` | no | the published login |
+| `DEMO_ANALYST_PASSWORD_HASH` | yes | |
+| `MANAGER_USERNAME` | no | optional; second signature above `MAKER_CHECKER_LIMIT` |
+| `MANAGER_PASSWORD_HASH` | yes | optional |
+| `DEMO_DAILY_CAP`, `RATE_LIMIT_LOGIN`, `GROQ_MODEL`, `GROQ_FALLBACK_MODEL` | no | set in `render.yaml` |
+
+No database-role passwords or de-duplication key to set: they are derived from the database password.
+
+**Vercel** (project root `frontend`):
+
+| Name | Secret | Notes |
+|---|---|---|
+| `BANK_API_KEY` | yes | used only by [frontend/api/intake.js](frontend/api/intake.js); no `VITE_` prefix |
+| `VITE_DEMO_ANALYST_USERNAME` | no, public | shown on the login page |
+| `VITE_DEMO_ANALYST_PASSWORD` | no, public | **published on purpose**; never your private password |
+| `GATEWAY_URL` | no | only if the Render URL differs |
+
+### Limits of the free tiers
+
+- The service sleeps after 15 idle minutes. Waking takes a minute or two at 0.1 CPU; the console shows "Waking up the server…" and waits. The first complaint after that is slower while the models load.
+- Render's free Postgres [expires 30 days after creation](https://render.com/docs/free), with 14 days to upgrade before the data is deleted, and has no backups. Recreating it re-seeds itself; visitors' cases are lost.
+- Anyone with the demo login sees every case, including other visitors' (redacted) complaints, and can act on them. All bank data is simulated; visitors should not type real details.
+- A restart in the middle of a case leaves it "processing"; after `PIPELINE_STALL_MINUTES` an analyst can escalate it.
+
 ## Status
 
-All gates run locally on a laptop (kind for Kubernetes); nothing is deployed publicly yet.
+All gates run locally on a laptop (kind for Kubernetes); nothing is deployed publicly yet (see "Deploy").
 
 | Stage | What | Status | Gate |
 |---|---|---|---|
@@ -194,7 +258,7 @@ All gates run locally on a laptop (kind for Kubernetes); nothing is deployed pub
 | 7 | Kubernetes (kind + Helm, HPA, self-healing) | Done, PASS 7/7 | [stage-7-gate.md](docs/stages/stage-7-gate.md) |
 | 8 | LLMOps (prompt versions, quality tracking, promotion gate) | Done, PASS 11/11 | [stage-8-gate.md](docs/stages/stage-8-gate.md) |
 | 9 | Monitoring, alerts, backup and restore | Done, PASS 9/9 | [stage-9-gate.md](docs/stages/stage-9-gate.md) |
-| – | Public deployment | Pending | |
+| – | Public deployment (Render + Vercel) | Config ready, see "Deploy"; not deployed yet | `scripts/render_check.sh` |
 
 The gate LLM calls are mocked (no Groq) in Stages 6–9, so those gates test the plumbing, not draft quality. Draft quality is what Stage 5 will measure.
 
