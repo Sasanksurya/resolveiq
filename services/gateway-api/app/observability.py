@@ -46,7 +46,7 @@ def correlation_from(request: Request) -> str | None:
     return found.group(0) if found else None
 
 
-def instrument(app: FastAPI, service: str) -> None:
+def instrument(app: FastAPI, service: str, expose_metrics: bool = True) -> None:
     @app.middleware("http")
     async def observe(request: Request, call_next):
         cid = correlation_from(request)
@@ -64,6 +64,9 @@ def instrument(app: FastAPI, service: str) -> None:
             LATENCY.observe(time.perf_counter() - started, service=service, method=request.method, route=route)
             REQUESTS.inc(service=service, method=request.method, route=route, status=str(status))
             reset_correlation_id(token)
+
+    if not expose_metrics:  # a public host: nothing scrapes it, so don't publish counts
+        return
 
     @app.get("/metrics", include_in_schema=False)
     def metrics() -> Response:

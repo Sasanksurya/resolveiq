@@ -7,6 +7,10 @@ Console side (JWT):      GET /v1/cases, GET /v1/cases/{id},
                          POST /v1/cases/{id}/check (manager) | assistant
                          GET /v1/dashboard, /v1/reports/mis, /v1/quality
 Ops:                     GET /health, GET /metrics (Prometheus), OpenAPI at /docs
+                         GET /v1/healthz (no database; the hosting platform's health check)
+
+APP_ENV=production turns /docs and /metrics off and delivers the outbox from this
+process. DEMO_MODE=1 caps the requests that reach the LLM per day.
 
 Every response for a case carries X-Correlation-ID (the case id); log lines carry it too.
 
@@ -20,8 +24,9 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+import threading
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import date
 from typing import Annotated
 
@@ -58,6 +63,7 @@ from app.models import (
     Token,
 )
 from app.observability import COMPLAINTS, HEADER, instrument, register_ops_gauges
+from app.outbox_loop import start_outbox_loop
 from app.runner import NotWaiting, Pipeline
 
 log = logging.getLogger(__name__)
@@ -96,10 +102,36 @@ def enqueue_case(queue, case_id: str) -> None:
     queue.enqueue({"case_id": case_id}, idempotency_key=f"case:{case_id}")
 
 
+class DailyCap:
+    """DEMO_MODE: at most `limit` complaints plus assistant questions a day (None = no cap)."""
+
+    def __init__(self, limit: int | None) -> None:
+        self.limit, self.asking = limit, 0  # assistant calls not yet in the audit log
+        self.lock = threading.Lock()
+
+    def check(self, repo: CaseRepo) -> None:
+        """Raise 429 when today's allowance is used up. Hold self.lock."""
+        if self.limit is not None and repo.demo_usage_today() + self.asking >= self.limit:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                                f"this demo's daily limit of {self.limit} requests is used up; try again tomorrow")
+
+    @contextmanager
+    def question(self, repo: CaseRepo) -> Iterator[None]:
+        with self.lock:
+            self.check(repo)
+            self.asking += 1
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.asking -= 1
+
+
 def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline,
                queue_factory=build_queue) -> FastAPI:
     settings = settings or get_settings()
     limiter = Limiter(key_func=_api_key_or_ip)
+    cap = DailyCap(settings.demo_daily_cap)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -108,23 +140,29 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
         pool, cp_pool = make_pool(settings.app_database_url), make_checkpointer_pool(settings.app_database_url)
         pool.open(wait=True, timeout=30)
         cp_pool.open(wait=True, timeout=30)
+        stop_outbox = None
         try:
             app.state.repo = CaseRepo(pool)
             app.state.pipeline = pipeline_factory(settings, app.state.repo, PostgresSaver(cp_pool))
             app.state.queue = queue_factory(settings)
             register_ops_gauges(app.state.repo, app.state.queue)
+            if settings.production and app.state.queue is None:
+                stop_outbox = start_outbox_loop(app.state.repo)
             yield
         finally:
+            if stop_outbox:
+                stop_outbox()
             cp_pool.close()
             pool.close()
 
-    app = FastAPI(title="ResolveIQ Gateway", version="0.1.0", lifespan=lifespan,
+    hidden = {"docs_url": None, "redoc_url": None, "openapi_url": None} if settings.production else {}
+    app = FastAPI(title="ResolveIQ Gateway", version="0.1.0", lifespan=lifespan, **hidden,
                   description="Complaint intake for banks, and the analyst case API. Simulated data only.")
     app.state.settings = settings
     app.state.queue = None
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
-    instrument(app, "gateway-api")  # GET /metrics, request metrics, X-Correlation-ID
+    instrument(app, "gateway-api", expose_metrics=not settings.production)  # request metrics, X-Correlation-ID
 
     def repo_of(request: Request) -> CaseRepo:
         return request.app.state.repo
@@ -140,6 +178,10 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
             conn.execute("SELECT 1")
         return {"status": "ok", "db": "ok"}
 
+    @app.get("/v1/healthz", include_in_schema=False)
+    def healthz() -> dict:
+        return {"status": "ok"}  # the process is up; deliberately no database call
+
     # ---------- bank side ----------
 
     @app.post("/v1/complaints", status_code=status.HTTP_202_ACCEPTED, response_model=ComplaintAccepted)
@@ -153,8 +195,10 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
             return _replay(repo, seen, digest)
         redacted = redact(body.text)
         facts = extract_facts(body.text)  # raw text: ids are hashed, never stored as values
-        case_id, created = repo.create_case(client, idempotency_key, digest, body.customer_id, body.txn_ref,
-                                            redacted.text, redacted.counts, facts.model_dump())
+        with cap.lock:
+            cap.check(repo)  # replays returned above, so a retry never costs allowance
+            case_id, created = repo.create_case(client, idempotency_key, digest, body.customer_id, body.txn_ref,
+                                                redacted.text, redacted.counts, facts.model_dump())
         if not created:
             return _replay(repo, repo.find_idempotent(client, idempotency_key), digest)
         COMPLAINTS.inc()
@@ -283,9 +327,10 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
                       user: Annotated[User, Depends(require_user)]) -> assistant.Reply:
         repo = repo_of(request)
         case = _case_or_404(repo, case_id)
-        reply = assistant.answer(case, payload.question, pipeline_of(request).llm)
-        repo.note(case_id, user.username, "assistant_asked",
-                  {"question": redact(payload.question).text, "refused": reply.refused, "by": reply.by})
+        with cap.question(repo):
+            reply = assistant.answer(case, payload.question, pipeline_of(request).llm)
+            repo.note(case_id, user.username, "assistant_asked",
+                      {"question": redact(payload.question).text, "refused": reply.refused, "by": reply.by})
         return reply
 
     @app.get("/v1/dashboard", response_model=Dashboard)

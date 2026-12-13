@@ -107,6 +107,16 @@ class CaseRepo:
                 assert row is not None
                 return row["case_id"], False
 
+    def demo_usage_today(self) -> int:
+        """LLM-using requests since midnight IST, for DEMO_MODE's daily cap. Counted from the
+        database, so a restart does not reset it; seeded demo cases don't count."""
+        today = "date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'"
+        with self.pool.connection() as conn:
+            return conn.execute(
+                f"SELECT (SELECT count(*) FROM riq.cases WHERE source_client <> 'demo-seed' AND created_at >= {today}) "
+                f"+ (SELECT count(*) FROM riq.audit_log WHERE action = 'assistant_asked' AND at >= {today}) AS n"
+            ).fetchone()["n"]
+
     # ---------- pipeline events ----------
 
     def record(self, case_id: str, action: str, changes: dict[str, Any], actor: str = "system") -> None:
