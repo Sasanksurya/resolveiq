@@ -1,0 +1,96 @@
+"""One complaint end to end against the running container, then its memory (render_check.sh)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import time
+import uuid
+
+import httpx
+
+base, container, bank_key, password = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+http = httpx.Client(base_url=base, timeout=600)
+
+
+def memory(file: str) -> str:
+    return subprocess.run(["docker", "exec", container, "cat", f"/sys/fs/cgroup/{file}"],
+                          capture_output=True, text=True, check=True).stdout
+
+
+def mb(value: str | int) -> str:
+    return f"{int(value) / 1048576:.0f} MB"
+
+
+failures: list[str] = []
+
+
+def expect(passed: object, what: str) -> None:
+    if not passed:
+        failures.append(what)
+
+
+def timed(label: str, response: httpx.Response, started: float) -> httpx.Response:
+    print(f"{label:<28} HTTP {response.status_code}  {time.monotonic() - started:6.1f} s  "
+          f"(memory now {mb(memory('memory.current'))})", flush=True)
+    return response
+
+
+t = time.monotonic()
+filed = timed("file complaint", http.post(
+    "/v1/complaints", headers={"X-API-Key": bank_key, "Idempotency-Key": str(uuid.uuid4())},
+    json={"customer_id": 201, "txn_ref": "UPI684866618892",
+          "text": "My name is Asha Verma. On 20 Nov 2026 I paid Rs 12,000 by UPI to freshmart.store@okaxis. The "
+                  "amount was debited from my account but the merchant says it was never received. Please reverse it."}), t)
+case_id = filed.json()["case_id"]
+t = time.monotonic()
+token = timed("demo analyst login", http.post("/v1/auth/login", json={"username": "demo", "password": password}),
+              t).json()["access_token"]
+auth = {"Authorization": f"Bearer {token}"}
+t = time.monotonic()
+while True:
+    case = http.get(f"/v1/cases/{case_id}", headers=auth).json()
+    if case["status"] not in ("received", "processing"):
+        break
+    if time.monotonic() - t > 600:
+        raise SystemExit("pipeline did not finish")
+    time.sleep(3)
+print(f"{'pipeline':<28} {case['status']}  {time.monotonic() - t:6.1f} s after login", flush=True)
+verified, retrieval = case.get("verified") or {}, case.get("retrieval") or {}
+print(json.dumps({"reasons": case["needs_human_reasons"], "refund": verified.get("refund"),
+                  "compensation": verified.get("compensation"), "used_vectors": retrieval.get("used_vectors"),
+                  "reranked": retrieval.get("reranked"), "clauses": [c["id"] for c in retrieval.get("clauses", [])],
+                  "name_redacted": "Asha" not in case["redacted_text"]}))
+expect(case["status"] == "awaiting_approval", "case is awaiting approval")
+expect(retrieval.get("used_vectors") and retrieval.get("reranked"), "retrieval used both ONNX models")
+t = time.monotonic()
+done = timed("approve (maker)", http.post(f"/v1/cases/{case_id}/approve", headers=auth), t)
+expect(done.status_code == 200 and done.json()["status"] == "pending_checker", "over the limit: goes to a checker")
+checker = http.post("/v1/auth/login", json={"username": "checker", "password": password}).json()["access_token"]
+t = time.monotonic()
+checked = timed("approve (checker)", http.post(f"/v1/cases/{case_id}/check", json={"decision": "approve"},
+                                               headers={"Authorization": f"Bearer {checker}"}), t)
+expect(checked.status_code == 200, "checker approves")
+t = time.monotonic()
+reply = timed("case assistant", http.post(f"/v1/cases/{case_id}/assistant", headers=auth,
+                                          json={"question": "Why this amount?"}), t)
+expect(reply.status_code == 200, "assistant answers")
+time.sleep(15)  # the outbox thread
+messages = http.get("/v1/customers/201/complaints", headers={"X-API-Key": bank_key}).json()
+sent = [m["status"] for c in messages if c["case_id"] == case_id for m in c["messages"]]
+print("status messages delivered:", sent)
+expect("Resolved" in sent, "outbox delivered the resolved message")
+for path in ("/docs", "/openapi.json", "/metrics"):
+    code = http.get(path).status_code
+    print(f"{path:<28} HTTP {code}")
+    expect(code == 404, f"{path} is off")
+
+events = dict(line.split() for line in memory("memory.events").splitlines())
+stat = dict(line.split() for line in memory("memory.stat").splitlines())
+print(f"\nPEAK memory (cgroup)         {mb(memory('memory.peak'))} of 512 MB")
+print(f"now: {mb(memory('memory.current'))} (process memory {mb(stat['anon'])}, file cache {mb(stat['file'])})")
+print(f"times the limit was hit: {events['max']}, out-of-memory kills: {events['oom_kill']}")
+expect(events["oom_kill"] == "0", "no out-of-memory kill")
+print("PASS" if not failures else f"FAIL: {failures}")
+sys.exit(1 if failures else 0)
