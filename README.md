@@ -4,6 +4,28 @@ AI complaint intelligence platform for banks and fintechs. It classifies and de-
 
 > Portfolio project. Bank data is simulated; complaint text is based on the public CFPB dataset.
 
+## Live demo
+
+| | |
+|---|---|
+| Analyst console | https://resolveiq-livid.vercel.app |
+| Demo login (also shown on the login page) | `demo` / `ResolveIQ-Demo-2026` |
+| Customer complaint form | https://resolveiq-livid.vercel.app/file |
+| Backend health | https://resolveiq-api-7sgm.onrender.com/v1/healthz |
+
+- **The first visit can be slow.** The free backend sleeps after 15 idle minutes and takes about 1 minute to wake.
+- All bank data is simulated. Don't type real personal details: anyone with the demo login can see submitted complaints.
+
+### The free database expires
+
+The free Render Postgres [expires 30 days after creation](https://render.com/docs/free). This one was created on **13 Dec 2026**, so it expires on **12 Jan 2027**. Render then keeps it for 14 days, during which only a paid upgrade restores access, and deletes it around 26 Jan 2027. To recreate it for free (all cases, including visitors', are lost):
+
+1. In the Render dashboard, delete `resolveiq-db` (a workspace can have only one free database).
+2. Open the Blueprint and click **Manual sync**: Render [recreates the missing database](https://render.com/docs/infrastructure-as-code) from [render.yaml](render.yaml).
+3. On `resolveiq-api` > Environment, check that `DATABASE_URL` is the new database's Internal Database URL (paste it in if not), then **Manual Deploy**.
+4. Wait about 4 minutes: the empty database is seeded again in the background. The other secrets on the service stay as they are.
+5. Update the two dates above.
+
 See [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) for the full plan and [CLAUDE.md](CLAUDE.md) for architecture and rules.
 
 ## Quick start
@@ -259,7 +281,7 @@ No database-role passwords or de-duplication key to set: they are derived from t
 
 ## Status
 
-All gates run locally on a laptop (kind for Kubernetes); nothing is deployed publicly yet (see "Deploy").
+All gates run locally on a laptop (kind for Kubernetes). The public demo runs on Render and Vercel (see "Live demo").
 
 | Stage | What | Status | Gate |
 |---|---|---|---|
