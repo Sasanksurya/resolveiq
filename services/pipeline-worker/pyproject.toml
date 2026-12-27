@@ -6,6 +6,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "en-core-web-sm",
     "groq>=1.7.0",
+    "hawkxdr-sdk",  # imported only when HAWKXDR_* is set (hawkxdr.py)
     "httpx>=0.29.0",
     "langgraph>=1.2.24",
     "pgvector>=0.5.1",
@@ -42,6 +43,8 @@ markers = [
 
 [tool.uv.sources]
 en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
+# Pinned to one commit. An archive link, not a git source: the Docker build stages have no git.
+hawkxdr-sdk = { url = "https://github.com/Sasanksurya/hawkxdr/archive/d4f378b469783f94f0e27eb87b64b74fa93fee5c.tar.gz", subdirectory = "sdk" }
 
 [dependency-groups]
 dev = [
