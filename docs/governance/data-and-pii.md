@@ -18,6 +18,9 @@
 * De-duplication stores identifiers only as keyed HMAC hashes (`DEDUP_HASH_KEY`), so equal values compare equal without being readable.
 * Logs and alert emails carry case ids and error types, never complaint text. The customer's email address is looked up from the bank at send time and never stored.
 
+## Optional HawkXDR guard (off by default)
+When `HAWKXDR_*` is set, HawkXDR also receives the redacted text a model gets and a redacted copy of its answer. Security events carry case ids, counts, and login accounts and addresses as HMAC pseudonyms whose random key changes at every start. In an end-to-end test on 27 December 2026 none of the planted personal data reached HawkXDR's events, guard rows, other readable tables or logs. That shows it for one made-up complaint; a name the redactor misses would still get through. See [docs/hawkxdr.md](../hawkxdr.md).
+
 ## Database access
 * The gateway and worker log in as the app role (`RIQ_APP_DB_USER`): no `UPDATE`/`DELETE` on the audit log.
 * The mock bank API uses a read-only role (`MOCK_BANK_DB_USER`) with no access to the answer key.

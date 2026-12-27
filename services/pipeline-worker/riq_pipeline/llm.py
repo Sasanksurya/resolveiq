@@ -75,6 +75,10 @@ class ManualReplyNeeded(LLMFailed):
         super().__init__("all models failed: " + " | ".join(self.errors))
 
 
+class GuardBlocked(LLMFailed):
+    """HawkXDR (optional, see hawkxdr.py) blocked this text or gave no decision. Not a model failure."""
+
+
 class RetriesExhausted(LLMFailed):
     """The provider-error retries are used up: callers must not retry this call again."""
 

@@ -355,6 +355,22 @@ wheels = [
 ]
 
 [[package]]
+name = "hawkxdr-sdk"
+version = "0.1.0"
+source = { url = "https://github.com/Sasanksurya/hawkxdr/archive/d4f378b469783f94f0e27eb87b64b74fa93fee5c.tar.gz", subdirectory = "sdk" }
+dependencies = [
+    { name = "anyio" },
+    { name = "httpx" },
+]
+sdist = { hash = "sha256:6d401742652782a9c89a36d15ae513b654dd57479cfea86e15a5ee1ae032fa07" }
+
+[package.metadata]
+requires-dist = [
+    { name = "anyio", specifier = ">=4.0" },
+    { name = "httpx", specifier = ">=0.29.0" },
+]
+
+[[package]]
 name = "hf-xet"
 version = "1.8.2"
 source = { registry = "https://pypi.org/simple" }
@@ -1240,6 +1256,7 @@ source = { editable = "../pipeline-worker" }
 dependencies = [
     { name = "en-core-web-sm" },
     { name = "groq" },
+    { name = "hawkxdr-sdk" },
     { name = "httpx" },
     { name = "langgraph" },
     { name = "pgvector" },
@@ -1263,6 +1280,7 @@ onnx = [
 requires-dist = [
     { name = "en-core-web-sm", url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" },
     { name = "groq", specifier = ">=1.7.0" },
+    { name = "hawkxdr-sdk", url = "https://github.com/Sasanksurya/hawkxdr/archive/d4f378b469783f94f0e27eb87b64b74fa93fee5c.tar.gz", subdirectory = "sdk" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "langgraph", specifier = ">=1.2.24" },
     { name = "onnxruntime", marker = "extra == 'onnx'", specifier = ">=1.24" },

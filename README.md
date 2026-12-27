@@ -162,6 +162,16 @@ curl -s -X POST http://127.0.0.1:8000/v1/cases/RIQ-10001/approve -H "Authorizati
 
 OpenAPI docs: <http://127.0.0.1:8000/docs>. Ports (all bound to 127.0.0.1): gateway 8000, mock bank 8001, ml-service 8002.
 
+## HawkXDR guard (optional)
+
+ResolveIQ can ask [HawkXDR](https://github.com/Sasanksurya/hawkxdr), a separate security platform, to check redacted text before a model sees it and the model's answer before it is used. It covers the classifier's second opinion, the draft reply and the case assistant, on top of the existing guardrails.
+
+- **Off by default.** It turns on only when the four `HAWKXDR_*` settings in `.env.example` are filled in. With none set, the SDK is not even loaded.
+- **Blocked or unreachable means no.** The text is not sent to the model: a complaint goes to human review, and the assistant shows a fixed message.
+- **Events** (logins, flagged complaints, rejected drafts) carry ids and counts, never names or complaint text.
+
+Tested end to end against a real HawkXDR stack on a laptop, with an offline mock model: injections were blocked, five failed logins opened one incident, and no planted personal data reached HawkXDR. In 3 of 31 checks HawkXDR's rule engine was too slow, which counts as a block, so a normal complaint can end up with a person. Not tested with Groq, in Docker or on Render. Results and limits: [docs/hawkxdr.md](docs/hawkxdr.md).
+
 ## Analyst console (Stage 4, Session 5)
 
 `frontend/` is a React + TypeScript console: log in, list cases (status, RBI category, urgency, age, RBI deadline), open a case (redacted complaint, classification, verified facts computed by code, retrieved clauses, editable draft, audit trail) and approve, edit or escalate. "File a complaint (customer view)" posts through the dev server, which adds the bank API key server-side; the browser never holds it.

@@ -24,7 +24,8 @@ from pydantic import BaseModel, Field, create_model
 
 from riq_pipeline import signals
 from riq_pipeline.config import load_env
-from riq_pipeline.llm import LLMFailed, StructuredLLM
+from riq_pipeline.hawkxdr import report_injection_phrases
+from riq_pipeline.llm import GuardBlocked, LLMFailed, StructuredLLM
 from riq_pipeline.ml_client import MLClient, MLServiceError, ModelPrediction
 from riq_pipeline.prompts import PromptText
 from riq_pipeline.prompts import load as load_prompt
@@ -103,6 +104,7 @@ def classify(text: RedactedText, ml: MLClient, llm: StructuredLLM, threshold: fl
     if result.injection_phrases:
         result.needs_human = True
         result.needs_human_reasons.append("possible prompt injection in the complaint text")
+        report_injection_phrases(len(result.injection_phrases))
     return result
 
 
@@ -150,6 +152,10 @@ def _ask_llm(result: Classification, text: RedactedText, llm: StructuredLLM, why
     result.second_opinion_prompt = f"{prompt.prompt_id}@v{prompt.prompt_version}"
     try:
         opinion = llm.ask(prompt, text, second_opinion_schema())
+    except GuardBlocked as exc:
+        result.needs_human = True
+        result.needs_human_reasons.append(f"LLM second opinion not used: {exc}")
+        return
     except LLMFailed as exc:
         result.needs_human = True
         result.needs_human_reasons.append(f"LLM second opinion failed twice: {exc}")
