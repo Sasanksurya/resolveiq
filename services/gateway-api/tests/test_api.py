@@ -7,6 +7,10 @@ from datetime import UTC, datetime, timedelta
 import jwt
 import psycopg
 import pytest
+from app.auth import hash_password
+from app.config import Account
+from app.main import create_app
+from fastapi.testclient import TestClient
 from riq_pipeline.llm import ManualReplyNeeded
 
 from tests.conftest import (
@@ -20,6 +24,7 @@ from tests.conftest import (
     file,
     login,
     make_client,
+    settings_for,
 )
 
 
@@ -111,6 +116,18 @@ def test_login(client) -> None:
     assert client.post("/v1/auth/login", json={"username": "nobody", "password": PASSWORD}).status_code == 401
     ok = client.post("/v1/auth/login", json={"username": "meera", "password": PASSWORD}).json()
     assert ok["role"] == "manager" and ok["expires_in"] == 3600
+
+
+def test_usernames_may_hold_any_letters() -> None:
+    """Comparing text with accents or Indian scripts used to crash the login (500). Needs no database."""
+    accounts = (Account("asha", hash_password(PASSWORD), "analyst"), Account("आशा", hash_password(PASSWORD), "manager"))
+    client = TestClient(create_app(settings_for("postgresql://unused", accounts=accounts)))
+
+    def login_status(user: str, password: str = PASSWORD) -> int:
+        return client.post("/v1/auth/login", json={"username": user, "password": password}).status_code
+
+    assert login_status("ashá") == 401 and login_status("आशा", "wrong") == 401
+    assert login_status("आशा") == 200 and login_status("asha") == 200
 
 
 def test_rate_limits(db, test_db) -> None:

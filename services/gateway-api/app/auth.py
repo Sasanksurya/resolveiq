@@ -43,7 +43,8 @@ def hash_password(password: str) -> str:
 
 
 def authenticate(settings: Settings, username: str, password: str) -> User | None:
-    account = next((a for a in settings.accounts if hmac.compare_digest(a.username, username)), None)
+    # Bytes, because compare_digest refuses text with non-ASCII letters.
+    account = next((a for a in settings.accounts if hmac.compare_digest(a.username.encode(), username.encode())), None)
     try:
         with _verify_lock:
             _hasher.verify(account.password_hash if account else _DUMMY_HASH, password)
