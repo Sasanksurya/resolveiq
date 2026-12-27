@@ -846,3 +846,17 @@ A plain-English note for every new file: what it does, why it exists, and the ke
 - **`frontend/api/intake.js`:** a *serverless function* that adds the bank API key, so the key never reaches the browser.
 - **`frontend/src/api/wake.ts`** and **`components/WakeBanner.tsx`:** ping the sleeping server until it answers, then send the request once. *Key concept:* *cold start*.
 - **`frontend/src/test/intake.test.js`** and **`wake.test.tsx`:** the function, the wake-up, and the demo login box.
+
+---
+
+## 2026-12-27 · HawkXDR guard for the AI calls (branch `feat-hawkxdr-guard`)
+
+- **`services/pipeline-worker/riq_pipeline/hawkxdr.py`:** reads the settings, wraps the model chain so HawkXDR is asked before and after every answer, and reports a few events. *Why:* a second opinion on text that may be an attack, from a system that doesn't share our code. *Key concepts:* *wrapper* (same methods as the chain, so the pipeline doesn't know it is there); *fail closed* (no answer counts as "no"); *defence in depth* (our own guardrails still run).
+- **`services/pipeline-worker/riq_pipeline/hawkxdr_client.py`:** the bridge to HawkXDR's SDK. *Why:* the SDK is async and the pipeline is ordinary blocking code. *Key concepts:* *event loop in a background thread* (one place owns the connections, and any thread can ask it a question and wait); *bounded queue* (when HawkXDR hangs, events are dropped instead of filling memory); *lazy import* (loaded only when switched on, because the live server has 512 MB).
+- **Three kinds of "allow":** HawkXDR can say "allow" because nothing matched, because its kill switch is on, or because its rule engine failed and it is set to fail open. The last one means nobody checked, so we treat it as a block.
+- **`services/pipeline-worker/tests/fake_hawkxdr.py`:** a small web server that behaves like HawkXDR and checks every signature. *Why:* the real SDK runs in the tests, so timeouts, refused keys and dropped connections are real. *Key concepts:* *HMAC signature* (proves who sent the request and that nobody changed it); *nonce* (a number used once, so a copied request can't be replayed).
+- **`services/pipeline-worker/tests/test_hawkxdr.py`:** allow, block, down, slow, bad key, broken replies, events and logs. The off-mode test starts a fresh Python process, because modules loaded by other tests would hide a mistake. *Key concept:* *audit hook* (Python reports every connection attempt, so "no network" is measured, not assumed).
+- **`services/gateway-api/tests/test_hawkxdr.py`:** the production wiring, the case assistant and login events, without a database.
+- **`docs/hawkxdr.md`:** how to turn it on, what is checked, and the limits.
+- **Pinned by link, not by git:** the SDK comes from GitHub's archive of one commit, and `uv.lock` holds its fingerprint. *Why:* the Docker build stages have no git. *Key concept:* *supply-chain pinning*.
+- **Pseudonyms in login events:** accounts and addresses are hashed with a random key made at start-up. *Key concept:* *pseudonymisation* (equal values stay equal, so failures can be counted, but the value can't be read back).
