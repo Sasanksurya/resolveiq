@@ -109,6 +109,12 @@ services:
       BANK_BREAKER_RESET_S: ${BANK_BREAKER_RESET_S:-30}
       OLLAMA_ENABLED: ${OLLAMA_ENABLED:-0}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      # Optional HawkXDR guard (docs/hawkxdr.md). Empty = off.
+      HAWKXDR_URL: ${HAWKXDR_URL:-}
+      HAWKXDR_API_KEY: ${HAWKXDR_API_KEY:-}
+      HAWKXDR_KEY_ID: ${HAWKXDR_KEY_ID:-}
+      HAWKXDR_SIGNING_SECRET: ${HAWKXDR_SIGNING_SECRET:-}
+      HAWKXDR_TIMEOUT_S: ${HAWKXDR_TIMEOUT_S:-}
       # Stage 9: GET /metrics reports open cases past the RBI deadline
       RBI_RESOLUTION_DAYS: ${RBI_RESOLUTION_DAYS:-30}
       RBI_AT_RISK_DAYS: ${RBI_AT_RISK_DAYS:-25}
@@ -151,6 +157,12 @@ services:
       GROQ_TIMEOUT_S: ${GROQ_TIMEOUT_S:-10}
       OLLAMA_ENABLED: ${OLLAMA_ENABLED:-0}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      # Optional HawkXDR guard (docs/hawkxdr.md). Empty = off.
+      HAWKXDR_URL: ${HAWKXDR_URL:-}
+      HAWKXDR_API_KEY: ${HAWKXDR_API_KEY:-}
+      HAWKXDR_KEY_ID: ${HAWKXDR_KEY_ID:-}
+      HAWKXDR_SIGNING_SECRET: ${HAWKXDR_SIGNING_SECRET:-}
+      HAWKXDR_TIMEOUT_S: ${HAWKXDR_TIMEOUT_S:-}
       LLM_BREAKER_FAILURES: ${LLM_BREAKER_FAILURES:-3}
       LLM_BREAKER_RESET_S: ${LLM_BREAKER_RESET_S:-60}
       BANK_BREAKER_FAILURES: ${BANK_BREAKER_FAILURES:-3}
