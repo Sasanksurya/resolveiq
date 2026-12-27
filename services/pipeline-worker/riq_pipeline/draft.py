@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from riq_pipeline import guardrails, money
 from riq_pipeline.guardrails import DraftFacts
+from riq_pipeline.hawkxdr import report_rejected_draft
 from riq_pipeline.llm import LLMFailed, StructuredLLM
 from riq_pipeline.metrics import counter
 from riq_pipeline.prompts import load as load_prompt
@@ -141,6 +142,7 @@ def draft_reply(verified: VerifiedFacts, retrieval: Retrieval, complaint: Redact
                                citations_normalised=normalised,
                                model=getattr(llm, "last_model", None) or getattr(llm, "name", None),
                                prompt=DRAFT_PROMPT.tag, usage=getattr(llm, "last_usage", None))
+    report_rejected_draft(len(errors))
     return DraftResult(status="needs_human", facts=facts, attempts=2, guardrail_errors=errors, prompt=DRAFT_PROMPT.tag,
                        citations_normalised=normalised,
                        reasons=["draft failed guardrails twice"])
