@@ -2,7 +2,7 @@
 
 [HawkXDR](https://github.com/Sasanksurya/hawkxdr) is a separate security platform. When it is configured, ResolveIQ asks it about text before a model sees it and about the model's answer before anyone uses it, and sends it a few security events. It is an extra layer: every existing guardrail still runs.
 
-**Tested so far:** unit tests against a fake HawkXDR server on localhost. It has not been run against a real HawkXDR server, in Docker, or on the live site.
+**Tested so far:** unit tests against a fake HawkXDR server, and one end-to-end test against a real HawkXDR stack on a laptop ([results](#end-to-end-test-27-december-2026)). **Not tested:** Groq, ResolveIQ in Docker, and Render.
 
 ## Turn it on
 
@@ -66,8 +66,62 @@ Memory after building the gateway's pipeline with the offline model, without loa
 
 This was not measured in the Render image.
 
+## End-to-end test, 27 December 2026
+
+`scripts/hawkxdr_e2e.py` ran against a local HawkXDR stack (its repository at `41476c6`; the SDK stays pinned to `d4f378b`, whose source is the same).
+
+- **Real:** ResolveIQ's production wiring, guard, SDK client, redaction, LangGraph pipeline, case assistant and login route; HawkXDR's API, rules, workers and database.
+- **Stand-ins:** the offline mock model, and the unit tests' fake bank, classifier and clause store. No ResolveIQ container, database or queue ran.
+
+Results of the last run (19 of 19 checks passed):
+
+| Step | Result |
+|---|---|
+| Normal complaint through classification and drafting | 4 checks allowed, model asked twice, draft waits for approval |
+| Injection that ResolveIQ's own check also knows | blocked by `prompt_injection.instruction_override`, human review, model not asked |
+| Injection that ResolveIQ's own check misses | blocked by the same rule, human review, model not asked |
+| Assistant, injection question | blocked by the same rule, fixed message, model not asked |
+| Assistant, normal question | allowed and passed to the model; the mock model can't answer free text, so no answer was shown |
+| Five failed logins | exactly one `brute_force_login` incident (high, 5 items), seen after 6 s |
+| Personal data in HawkXDR | none of the planted name, phone, email, UPI ID, username, address or passwords in 6 events, 9 guard rows, 31 tables and 58 log lines |
+| Text HawkXDR received | SHA-256 of all 9 texts matches its guard rows: only redacted text was sent |
+| HawkXDR unreachable (closed port) | complaint to human review with its computed facts, assistant shows the fixed message, login works as usual |
+| Key and secret revoked | none left active; the next complaint was refused (`http_401`) and went to human review |
+| ResolveIQ's logs | no key or secret at any level; no planted value at INFO, the level production uses |
+
+Guard checks took 34 ms (median) and 173 ms (slowest). That is 8 checks on one laptop, not a benchmark.
+
+### What went wrong on the way
+
+It took four runs. In three of them, HawkXDR's policy engine missed its own 0.1-second limit on one check.
+
+| Run | Checks | Engine late | Outcome |
+|---|---|---|---|
+| 1 | 5 | 1 | **Failed.** The normal complaint was the first check after a quiet spell, and went to human review. The script then stopped on a bug of its own. |
+| 2 | 9 | 1 | **Failed.** An injection was stopped by the late engine, not by the rule. The script then stopped on a second bug. |
+| 3 | 8 | 0 | **18 of 19.** The planted name, phone and email were in ResolveIQ's debug log. The `presidio-analyzer` library writes them at DEBUG; ResolveIQ logs at INFO and has no setting to lower it. |
+| 4 | 9 | 1 | **19 of 19.** One step was repeated because the engine was late. |
+
+After run 2 the script was changed to repeat a step (3 tries at most) when the engine is late, and to report it. After run 3 it was changed to judge the log at INFO and to report the debug finding. ResolveIQ's code did not change between runs.
+
+### Not tested
+
+- **Groq:** no real model answered, so nothing here says how a real answer fares.
+- **Docker:** ResolveIQ ran as a local process, not in its containers.
+- **Render:** the live site has never run with HawkXDR on.
+- Also only covered by the fake server: a blocked *answer*, alerts, the kill switch and dry run.
+
+### Run it again
+
+Needs a healthy HawkXDR stack at `http://127.0.0.1:8000`. It makes a throwaway organization and revokes its key and secret at the end. HawkXDR has no command to delete an organization, so each run leaves one behind, with one open incident.
+
+```bash
+cd services/gateway-api && .venv/bin/python ../../scripts/hawkxdr_e2e.py
+```
+
 ## Limits
 
+- **A normal complaint can go to human review because HawkXDR was slow.** Its policy engine has a 0.1-second limit, and a missed limit counts as a block here. The limit was missed in 3 of the 31 checks above; one of the three was a normal complaint. Nothing is lost and nothing unchecked passes, but a person has to write that reply. ResolveIQ does not retry a check today; HawkXDR's limit is its `OPA_TIMEOUT_SECONDS` setting.
 - **Redaction is not perfect.** HawkXDR receives the same redacted text the model does. A name the redactor misses reaches both.
 - **HawkXDR's personal-data rules will rarely fire,** because it only sees redacted text. `guardrails.py` and the assistant's safety check still cover that.
 - **The assistant's case facts are not checked,** only the question and the answer. The facts come from the bank and from code, plus the stored draft.
@@ -79,6 +133,7 @@ This was not measured in the Render image.
 - `services/pipeline-worker/riq_pipeline/hawkxdr.py`: settings, the wrapper, the events
 - `services/pipeline-worker/riq_pipeline/hawkxdr_client.py`: the bridge to the async SDK
 - `services/pipeline-worker/tests/fake_hawkxdr.py`: the fake server
+- `scripts/hawkxdr_e2e.py`: the end-to-end test against a real stack
 
 ```bash
 cd services/pipeline-worker && uv run pytest tests/test_hawkxdr.py

@@ -170,7 +170,7 @@ ResolveIQ can ask [HawkXDR](https://github.com/Sasanksurya/hawkxdr), a separate 
 - **Blocked or unreachable means no.** The text is not sent to the model: a complaint goes to human review, and the assistant shows a fixed message.
 - **Events** (logins, flagged complaints, rejected drafts) carry ids and counts, never names or complaint text.
 
-Tested with a fake HawkXDR server only, not yet with a real one. Details and limits: [docs/hawkxdr.md](docs/hawkxdr.md).
+Tested end to end against a real HawkXDR stack on a laptop, with an offline mock model: injections were blocked, five failed logins opened one incident, and no planted personal data reached HawkXDR. In 3 of 31 checks HawkXDR's rule engine was too slow, which counts as a block, so a normal complaint can end up with a person. Not tested with Groq, in Docker or on Render. Results and limits: [docs/hawkxdr.md](docs/hawkxdr.md).
 
 ## Analyst console (Stage 4, Session 5)
 

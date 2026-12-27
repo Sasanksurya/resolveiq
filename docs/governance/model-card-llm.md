@@ -34,7 +34,7 @@ It never computes money, never decides a case, and never sends anything: a perso
 ## Safety
 * The complaint is untrusted data inside `<complaint>` tags; the prompt says never to follow instructions in it. Injection phrases are also flagged by code, which sends the case to a human (Stage 4 and 6 gates).
 * Only redacted text reaches the LLM.
-* Optional: HawkXDR checks each input and answer too, and no decision counts as a block ([docs/hawkxdr.md](../hawkxdr.md)). Off by default; tested with a fake server only.
+* Optional: HawkXDR checks each input and answer too, and no decision counts as a block ([docs/hawkxdr.md](../hawkxdr.md)). Off by default. Tested against a real HawkXDR stack with the offline mock model; not with Groq, in Docker or on Render.
 
 ## Known limitations
 * LLM-as-judge and RAGAS faithfulness runners are not built yet (they need live calls; queued). Until then, reply quality is measured by guardrail pass rate and the scorecard.
