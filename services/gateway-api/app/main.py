@@ -36,6 +36,7 @@ from fastapi.responses import JSONResponse
 from riq_pipeline import guardrails
 from riq_pipeline.dedup_facts import extract_facts
 from riq_pipeline.guardrails import DraftFacts
+from riq_pipeline.hawkxdr import report_login
 from riq_pipeline.logjson import set_correlation_id
 from riq_pipeline.redact import redact
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -84,11 +85,13 @@ def body_hash(body: ComplaintIn) -> str:
 
 def build_pipeline(settings: Settings, repo: CaseRepo, checkpointer) -> Pipeline:
     from riq_pipeline.bank_client import BankClient
+    from riq_pipeline.hawkxdr import guarded
     from riq_pipeline.llm import LLMChain
     from riq_pipeline.ml_client import MLClient
     from riq_pipeline.reliability import RetryingBank
 
-    return Pipeline(repo, RetryingBank(BankClient.from_env()), MLClient.from_env(), LLMChain.from_env(), checkpointer)
+    return Pipeline(repo, RetryingBank(BankClient.from_env()), MLClient.from_env(),
+                    guarded(LLMChain.from_env()), checkpointer)
 
 
 def build_queue(settings: Settings):
@@ -303,6 +306,7 @@ def create_app(settings: Settings | None = None, pipeline_factory=build_pipeline
     @limiter.limit(settings.rate_login)
     def login(request: Request, body: LoginIn) -> Token:
         user = auth.authenticate(settings, body.username, body.password)
+        report_login(user is not None, body.username, get_remote_address(request))
         if user is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "wrong username or password")
         return Token(access_token=auth.issue_token(settings, user), role=user.role,

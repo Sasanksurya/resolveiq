@@ -14,7 +14,8 @@ import re
 
 from pydantic import BaseModel, Field
 from riq_pipeline import money, signals
-from riq_pipeline.llm import LLMFailed
+from riq_pipeline.hawkxdr import report_rejected_answer
+from riq_pipeline.llm import GuardBlocked, LLMFailed
 from riq_pipeline.prompts import load
 from riq_pipeline.redact import redact
 
@@ -22,6 +23,8 @@ CHANGE_MONEY = re.compile(r"\b(make|change|increase|reduce|raise|lower|set|add|r
                           r".*(\brs\b|₹|\binr\b|\brupees?\b|amount|compensation|refund|\d{3,})", re.IGNORECASE)
 REFUSAL = ("Can't do that. Amounts are fixed by the RBI rule and computed by code. "
            "Return or escalate the case with remarks if you disagree.")
+NOT_CLEARED = ("The security check did not clear this question or its answer, so nothing from the model is "
+               "shown. Summary, compensation and similar cases still work.")
 
 
 class LLMAnswer(BaseModel):
@@ -105,11 +108,14 @@ def answer(case: dict, question: str, llm) -> Reply:
         return Reply(answer=REFUSAL, refused=True)
     try:
         out = llm.ask(load("case_assistant").render(), redact(question).text, LLMAnswer, _context(case))
+    except GuardBlocked:
+        return Reply(answer=NOT_CLEARED, refused=True)
     except LLMFailed:
         return Reply(answer="The language model is unavailable. Summary, compensation and similar cases still work.",
                      refused=True)
     allowed = _allowed_amounts(case)
     if any(a.value not in allowed for a in signals.find_amounts(out.answer)) or redact(out.answer).counts.keys() - {"PERSON"}:
+        report_rejected_answer()
         return Reply(answer="The model's answer failed the safety checks and is not shown.", refused=True,
                      by=llm.name)
     return Reply(answer=out.answer, sources=["Case facts", *_rule_ids(case)], by=llm.name)
